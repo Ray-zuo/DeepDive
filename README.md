@@ -5,54 +5,58 @@
 <h1 align="center">DeepDive</h1>
 
 <p align="center">
-  <b>Windows 原生桌面 AI 接管引擎 · 持续语音 · 缓存 UIA 感知 · 桌宠形态 · 极速 Windows MCP</b>
+  <b>Native Windows AI Desktop Agent · Always-On Voice · Cached UIA Perception · Floating Pet · Fast Windows MCP</b>
 </p>
 
 <p align="center">
-  <a href="https://www.apidetect.top/deepdive/"><img src="https://img.shields.io/badge/官网下载-apidetect.top/deepdive-FF5C28?style=for-the-badge" alt="Official Download"></a>
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <a href="https://www.apidetect.top/deepdive/"><img src="https://img.shields.io/badge/Download-apidetect.top/deepdive-FF5C28?style=for-the-badge" alt="Official Download"></a>
   <a href="https://github.com/Ray-zuo/DeepDive/releases"><img src="https://img.shields.io/badge/Windows_x64-DeepDive.exe-111216?style=for-the-badge&logo=windows" alt="Windows Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge" alt="MIT License"></a>
 </p>
 
-> **致谢与开源声明 / Attribution**
+> **Attribution & Open-Source Notice**
 >
-> 本项目基于 [**Freefall**](https://github.com/walidboulanouar/freefall)（原作者：**Walid Boulanouar** 及 Freefall 社区贡献者，采用 MIT 协议开源）深度二次开发与 Windows 原生化重构。我们在保留核心规划循环与安全护栏的基础上，面向 Windows 10/11 打造了完整的独立桌面客户端、极速感知管线、持续语音交互、屏幕标注与独立 MCP 工具链，并继续以 **MIT License** 开源回馈社区。
+> DeepDive is built upon [**Freefall**](https://github.com/walidboulanouar/freefall) (created by **Walid Boulanouar** and the Freefall contributors, licensed under the MIT License). Keeping the core streaming planner loop and safety philosophy, DeepDive re-architects and extends the experience specifically for Windows 10/11 with a standalone native PySide6 desktop app, high-speed hybrid Win32/UIA perception, continuous voice listening, on-screen annotations, and a dedicated Fast Windows MCP server—released back to the community under the **MIT License**.
 
 ---
 
-## 核心特性
+## Key Features
 
-- **开箱即用 Windows 单文件客户端 (`DeepDive.exe`)**
-  - 首次启动 3 步引导：**选择模型厂家并填入 API Key** → **选择模型与 7 套主题色** → **阅读并确认安全警告**。
-  - 零硬编码密钥：所有配置仅保存在本地 `%USERPROFILE%\.deepdive\settings.json`，源码与安装包绝不内置任何 API Key。
-- **GrokBot 风格悬浮桌宠 & 丝滑形变**
-  - 点击任务条右侧最小化，以 60fps 缓动动画丝滑收拢为可拖拽的桌面小宠物（眼神跟随光标、眨眼、实时声波条）。
-  - 单击桌宠直接开麦/关麦，双击丝滑展开回完整任务条。
-- **极速 Windows 混合感知 + 4 档智能策略**
-  - 原生 Win32 窗口列表 + 缓存 COM `IUIAutomation`（`#N` 控件树）+ `mss` 复用抓屏 + 进程内常驻执行器（零子进程冷启动）。
-  - 移植 Freefall v0.2.0 精华：`DeepSeek Flash` / `Qwen3-VL` 默认启用 `NORM1000`（0–1000 归一化网格，+0 ms 延迟显著提升点击命中率）、支持 `open "https://..."` 1 步直开网页、无效点击/回车自动检测防误判 `done`。
-  - 内置 **4 档一键切换**（右键菜单 / 设置）：**经典极速** / **极速带图** / **均衡精准（1280px + `#N` 视觉标注框 + 1 行短思考）** / **深度思考**。
-- **持续不断麦语音监听**
-  - 内置本地离线 `faster-whisper` 语音转写（也支持兼容远程 STT），任务执行期间持续监听、多句语音排队执行；仅在点击麦克风、按自定义全局热键或说出明确停止词（如“停止语音 / 关闭麦克风”）时关闭。
-- **临时悬浮文本框 & 屏幕实时涂鸦**
-  - 支持通过语音/文字指令在屏幕任意位置创建、修改颜色/字号/位置的临时便签文本框，以及画圈、箭头、高亮框、自由涂鸦与交互画笔模式。
-- **安全与防误操护栏**
-  - **全局双击 `Esc` 急停**：无论当前焦点在哪个软件窗口，连按两次物理 `Esc` 毫秒级中止任务与模型请求。
-  - **防自身误操作**：提交任务瞬间自动将系统焦点交还给用户目标窗口；置顶悬浮条对本进程点击自动瞬时穿透（`WS_EX_TRANSPARENT`），杜绝点到自己身上。
-  - **一键「录屏演示模式」**：右键菜单一键开启，方便使用 Recordy / OBS 清晰录制悬浮条、桌宠与流光光晕。
-- **独立极速 Windows Computer-Use MCP（适配 DeepSeek Harness 等 Agent）**
-  - 内置 `freefall-fast-mcp`（9 个工具：`desktop_state`、`desktop_act`、`window_list`、`window_focus`、`desktop_screenshot`、`desktop_clipboard`、`desktop_set_mode`、`desktop_textbox`、`desktop_draw`）。
-  - 详见 [SETUP_FOR_AGENT.md](SETUP_FOR_AGENT.md) 与 [docs/FAST_WINDOWS_MCP.md](docs/FAST_WINDOWS_MCP.md)。
+- **Zero-Install Standalone Windows App (`DeepDive.exe`)**
+  - Clean 3-step first-run onboarding: **Pick model vendor & enter API key** → **Choose model & 7 curated accent themes** → **Review & acknowledge safety warning**.
+  - **Zero hardcoded credentials**: settings live strictly in `%USERPROFILE%\.deepdive\settings.json`; no API key is ever bundled into the source code or executable.
+- **GrokBot-Style Floating Desktop Pet & Smooth Morphing**
+  - Minimize the floating capsule with a 60fps `InOutCubic` morph into an animated, draggable desktop pet (cursor gaze tracking, natural blinking, live voice equalizer).
+  - Single-click the pet to toggle continuous voice listening; double-click to expand back into the task bar.
+- **Fast Windows Hybrid Perception + 4 Speed/Accuracy Profiles**
+  - Native Win32 window enumeration + cached COM `IUIAutomation` (`#N` controls) + thread-local reused `mss` capture + persistent in-process runner (no per-task cold start).
+  - Incorporates key Freefall v0.2.0 accuracy upgrades at zero extra latency: `NORM1000` (0–1000 normalized grid) for `DeepSeek Flash` / `Qwen3-VL`, direct 1-step `open "https://..."` web link launching, and no-op click/Return screen-change detection.
+  - **4 one-click profiles** (right-click menu or Settings): **Classic Turbo** (`960px`, aggressive skip-image, zero thinking) · **Fast Vision** · **Balanced** (`1280px` + Set-of-Mark `#N` visual badges + 1-line `# think:`) · **Deep Thinking**.
+- **Continuous Always-On Voice Listening**
+  - Built-in offline `faster-whisper` transcription (plus OpenAI-compatible remote STT support). Keeps listening across task executions with queued commands until you click the mic, hit your custom global hotkey, or speak an explicit stop phrase (`stop listening` / `停止语音`).
+- **Temporary Floating Screen Text Boxes & Live Doodling**
+  - Create, style, resize, and reposition Skydive-style floating sticky text boxes, or draw circles, arrows, highlights, and freehand annotations directly over your screen via voice, text, or MCP.
+- **Safety & Usability Guardrails**
+  - **Global Double-`Esc` Killswitch**: press `Esc` twice from *any* focused window to immediately abort active tasks and in-flight LLM calls.
+  - **Anti-Self-Targeting**: automatically restores foreground focus to your target app on submit, and makes DeepDive's always-on-top windows instantaneously click-through (`WS_EX_TRANSPARENT`) whenever an agent click overlaps them.
+  - **One-Click Demo Recording Mode**: toggle right from the context menu so screen recorders like Recordy or OBS capture DeepDive's capsule, pet, and edge aura cleanly.
+- **Dedicated Fast Windows Computer-Use MCP**
+  - Exposes `freefall-fast-mcp` with 9 low-latency desktop tools (`desktop_state`, `desktop_act`, `window_list`, `window_focus`, `desktop_screenshot`, `desktop_clipboard`, `desktop_set_mode`, `desktop_textbox`, `desktop_draw`) plus a one-sentence setup flow for **DeepSeek Harness (`dsh`)**.
+  - See [SETUP_FOR_AGENT.md](SETUP_FOR_AGENT.md) and [docs/FAST_WINDOWS_MCP.md](docs/FAST_WINDOWS_MCP.md).
 
 ---
 
-## 快速开始
+## Quick Start
 
-### 方式一：直接下载 Windows 独立版（推荐）
+### Option 1: Download Standalone Windows Executable (Recommended)
 
-前往官网 **[https://www.apidetect.top/deepdive/](https://www.apidetect.top/deepdive/)** 或 [GitHub Releases](https://github.com/Ray-zuo/DeepDive/releases) 下载 `DeepDive.exe`，双击即可运行（无需安装 Python）。
+Download `DeepDive.exe` from the official portal **[https://www.apidetect.top/deepdive/](https://www.apidetect.top/deepdive/)** or [GitHub Releases](https://github.com/Ray-zuo/DeepDive/releases), then double-click to launch (no Python installation required).
 
-### 方式二：从源码运行 / 自行打包
+### Option 2: Run or Build from Source
 
 ```powershell
 git clone https://github.com/Ray-zuo/DeepDive.git
@@ -60,14 +64,14 @@ cd DeepDive
 python -m venv .venv
 .\.venv\Scripts\pip install -e ".[dev,voice]" PySide6 faster-whisper sounddevice pywin32
 
-# 启动桌面端
+# Launch the desktop app
 .\Start-DeepDive.bat
 
-# 如需自行打包独立 DeepDive.exe（纯 .venv 隔离，零密钥残留）
+# Build a clean standalone DeepDive.exe (zero secrets bundled)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_deepdive_exe.ps1
 ```
 
-### 方式三：作为极速 Windows MCP 接入其他 Agent
+### Option 3: Connect as a Fast Windows MCP Server
 
 ```json
 {
@@ -79,25 +83,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_deepdive_exe.p
 }
 ```
 
-如需给 **DeepSeek Harness (`dsh`)** 一句话自动配置，请参阅 [SETUP_FOR_AGENT.md](SETUP_FOR_AGENT.md)。
+For one-sentence **DeepSeek Harness (`dsh`)** setup, see [SETUP_FOR_AGENT.md](SETUP_FOR_AGENT.md).
 
 ---
 
-## 支持的模型厂家
+## Supported Model Providers
 
-- **DeepSeek（深度求索）**（`deepseek:deepseek-flash`、`deepseek-thinking:deepseek-flash` 等）
-- **OpenAI**（`gpt-5.4-mini`、`gpt-4o-mini`、`gpt-4o` 等）
-- **Anthropic (Claude)**（`claude-haiku-4-5`、`claude-sonnet-4-5`）
-- **Google Gemini**（`gemini-3.1-flash-lite`、`gemini-2.5-flash`）
-- **OpenRouter** / **Ollama（本地免费）** / **任意 OpenAI 兼容接口**
+- **DeepSeek** (`deepseek:deepseek-flash`, `deepseek-thinking:deepseek-flash`, etc.)
+- **OpenAI** (`gpt-5.4-mini`, `gpt-4o-mini`, `gpt-4o`, etc.)
+- **Anthropic (Claude)** (`claude-haiku-4-5`, `claude-sonnet-4-5`)
+- **Google Gemini** (`gemini-3.1-flash-lite`, `gemini-2.5-flash`)
+- **OpenRouter**, **Ollama (local/free)**, and any **OpenAI-compatible API**
 
 ---
 
-## 致谢 / Credits
+## Credits
 
-- Original Project: **[Freefall](https://github.com/walidboulanouar/freefall)** by **Walid Boulanouar** and Freefall contributors (MIT License).
-- DeepDive Windows Edition & Download Portal: **Ray** (`ray.zuorg@qq.com`).
+- **Original Project**: [Freefall](https://github.com/walidboulanouar/freefall) by **Walid Boulanouar** and Freefall contributors (MIT License).
+- **DeepDive Windows Edition & Download Portal**: **Ray** (`ray.zuorg@qq.com`).
 
 ## License
 
-This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
+Released under the **MIT License** — see [LICENSE](LICENSE) for full details.
