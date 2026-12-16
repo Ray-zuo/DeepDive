@@ -113,7 +113,7 @@
   <div id="dashView" class="wrap hidden">
     <div class="topbar">
       <div class="brand">
-        <img src="/assets/deepdive-icon.png" alt="DeepDive" />
+        <img id="brandIco" src="assets/deepdive-icon.png" alt="DeepDive" />
         <div>
           <h1>DeepDive 数据监控后台</h1>
           <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;">
@@ -124,9 +124,9 @@
         </div>
       </div>
       <div class="actions">
-        <a class="btn" href="/" target="_blank">打开下载页</a>
-        <a class="btn" href="/api/admin/export.csv?type=downloads">导出下载 CSV</a>
-        <a class="btn" href="/api/admin/export.csv?type=visits">导出访问 CSV</a>
+        <a class="btn" id="lnkHome" href="./" target="_blank">打开下载页</a>
+        <a class="btn" id="lnkCsvDl" href="api/admin/export.csv?type=downloads">导出下载 CSV</a>
+        <a class="btn" id="lnkCsvVis" href="api/admin/export.csv?type=visits">导出访问 CSV</a>
         <button class="btn-primary" onclick="loadStats()">刷新数据</button>
         <button onclick="doLogout()">退出登录</button>
       </div>
@@ -180,12 +180,17 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+const BASE = window.location.pathname.replace(/\/admin\/?$/, "");
+$("brandIco").src = BASE + "/assets/deepdive-icon.png";
+$("lnkHome").href = (BASE || "") + "/";
+$("lnkCsvDl").href = BASE + "/api/admin/export.csv?type=downloads";
+$("lnkCsvVis").href = BASE + "/api/admin/export.csv?type=visits";
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 async function doLogin() {
   $("loginErr").textContent = "";
   const password = $("pwdInput").value;
-  const r = await fetch("/api/admin/login", {
+  const r = await fetch(BASE + "/api/admin/login", {
     method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({password})
   });
@@ -199,13 +204,13 @@ async function doLogin() {
 $("pwdInput").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
 
 async function doLogout() {
-  await fetch("/api/admin/logout", {method: "POST"});
+  await fetch(BASE + "/api/admin/logout", {method: "POST"});
   $("dashView").classList.add("hidden");
   $("loginView").classList.remove("hidden");
 }
 
 async function loadStats() {
-  const r = await fetch("/api/admin/stats");
+  const r = await fetch(BASE + "/api/admin/stats");
   if (r.status === 401) {
     $("dashView").classList.add("hidden");
     $("loginView").classList.remove("hidden");

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DEEPDIVE SOFTWARE · Windows 原生桌面 AI 接管引擎</title>
-  <link rel="icon" type="image/png" href="/assets/deepdive-icon.png" />
+  <link rel="icon" type="image/png" href="assets/deepdive-icon.png" />
   <style>
     :root {
       --bg: #08080A;
@@ -334,7 +334,7 @@
     <header class="topnav">
       <a class="nav-left" href="#top">
         <div class="brand-mark" style="overflow:hidden;padding:0;border:none;background:transparent;">
-          <img src="/assets/deepdive-icon.png" alt="DeepDive Orca Logo" width="34" height="34" style="display:block;border-radius:9px;" />
+          <img src="assets/deepdive-icon.png" alt="DeepDive Orca Logo" width="34" height="34" style="display:block;border-radius:9px;" />
         </div>
         <span class="brand-name">DeepDive</span>
         <span class="brand-tag mono">WIN64</span>
@@ -813,9 +813,10 @@
       showToast(msg);
     }
   };
+  const API_BASE = window.location.pathname.replace(/\/(?:index\.html)?$/, "");
   function trackEvent(kind, detail) {
     try {
-      fetch("/api/event", {
+      fetch(API_BASE + "/api/event", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind, detail: detail || "" }),
@@ -839,7 +840,7 @@
   };
   window.triggerDirectDownload = function() {
     const a = document.createElement("a");
-    a.href = "/download/DeepDive.exe";
+    a.href = API_BASE + "/download/DeepDive.exe";
     a.download = "DeepDive.exe";
     document.body.appendChild(a);
     a.click();
@@ -849,7 +850,7 @@
   };
   async function refreshPublicStats() {
     try {
-      const r = await fetch("/api/stats/public");
+      const r = await fetch(API_BASE + "/api/stats/public");
       if (!r.ok) return;
       const d = await r.json();
       if (d.version) {

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://apidetect.top"><img src="https://img.shields.io/badge/官网下载-apidetect.top-FF5C28?style=for-the-badge" alt="Official Download"></a>
+  <a href="https://www.apidetect.top/deepdive/"><img src="https://img.shields.io/badge/官网下载-apidetect.top/deepdive-FF5C28?style=for-the-badge" alt="Official Download"></a>
   <a href="https://github.com/Ray-zuo/DeepDive/releases"><img src="https://img.shields.io/badge/Windows_x64-DeepDive.exe-111216?style=for-the-badge&logo=windows" alt="Windows Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge" alt="MIT License"></a>
 </p>
@@ -50,7 +50,7 @@
 
 ### 方式一：直接下载 Windows 独立版（推荐）
 
-前往官网 **[https://apidetect.top](https://apidetect.top)** 或 [GitHub Releases](https://github.com/Ray-zuo/DeepDive/releases) 下载 `DeepDive.exe`，双击即可运行（无需安装 Python）。
+前往官网 **[https://www.apidetect.top/deepdive/](https://www.apidetect.top/deepdive/)** 或 [GitHub Releases](https://github.com/Ray-zuo/DeepDive/releases) 下载 `DeepDive.exe`，双击即可运行（无需安装 Python）。
 
 ### 方式二：从源码运行 / 自行打包
 
