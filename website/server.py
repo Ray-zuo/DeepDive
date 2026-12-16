@@ -7,7 +7,6 @@ Features:
 - Records page visits, frontend events, and file downloads in a local SQLite database.
 - Serves a password-protected /admin analytics dashboard (password via DEEPDIVE_ADMIN_PASSWORD).
 """
-from __future__ import annotations
 
 import csv
 import hashlib
@@ -24,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -147,7 +147,7 @@ def _is_bot(ua: str) -> int:
     return 1 if any(b in low for b in ("bot", "spider", "crawler", "slurp", "bingpreview", "uptime")) else 0
 
 
-def _today_str(ts: float | None = None) -> str:
+def _today_str(ts: Optional[float] = None) -> str:
     dt = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=CST)
     return dt.strftime("%Y-%m-%d")
 
@@ -221,7 +221,7 @@ def _record_event(ip: str, kind: str, detail: str = "") -> None:
             conn.close()
 
 
-def _exe_info() -> tuple[Path | None, int]:
+def _exe_info() -> Tuple[Optional[Path], int]:
     exe = DOWNLOAD_DIR / "DeepDive.exe"
     if exe.is_file():
         return exe, exe.stat().st_size
@@ -405,7 +405,7 @@ class DeepDiveHandler(BaseHTTPRequestHandler):
         ts = _fmt_ts(time.time())
         print(f"[{ts}] {self.address_string()} {fmt % args}", flush=True)
 
-    def _is_admin(self, parsed_query: dict[str, list[str]] | None = None) -> bool:
+    def _is_admin(self, parsed_query: Optional[Dict[str, List[str]]] = None) -> bool:
         if not ADMIN_PASSWORD:
             return False
         auth = self.headers.get("Authorization", "")
@@ -433,7 +433,7 @@ class DeepDiveHandler(BaseHTTPRequestHandler):
         content_type: str,
         *,
         status: int = 200,
-        extra_headers: dict[str, str] | None = None,
+        extra_headers: Optional[Dict[str, str]] = None,
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -446,14 +446,14 @@ class DeepDiveHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _send_json(self, obj: dict, *, status: int = 200, extra_headers: dict[str, str] | None = None) -> None:
+    def _send_json(self, obj: dict, *, status: int = 200, extra_headers: Optional[Dict[str, str]] = None) -> None:
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         hdrs = {"Cache-Control": "no-store"}
         if extra_headers:
             hdrs.update(extra_headers)
         self._send_bytes(raw, "application/json; charset=utf-8", status=status, extra_headers=hdrs)
 
-    def _serve_file(self, path: Path, *, attachment_name: str | None = None, track_download: bool = False) -> None:
+    def _serve_file(self, path: Path, *, attachment_name: Optional[str] = None, track_download: bool = False) -> None:
         if not path.is_file():
             self._send_bytes(b"Not Found", "text/plain; charset=utf-8", status=404)
             return
