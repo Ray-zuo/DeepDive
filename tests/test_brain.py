@@ -176,11 +176,25 @@ def test_early_step_done_ends_task_before_the_next_turn_acts():
     assert [t.command for t in result.timings] == ["click 10 10"]
 
 
+def _screen_moves_after_each_action(brain: Brain) -> None:
+    """Push a changed frame into `brain.ring` right after each executed action."""
+    orig = brain.executor.execute
+
+    async def execute(cmd, frame):
+        res = await orig(cmd, frame)
+        if res.error is None:
+            brain.ring.push(Frame(b"\xff\xd8\xff\xd9", 1000, 500, brain.clock.now() + 0.001, changed=True))
+        return res
+
+    brain.executor.execute = execute
+
+
 def test_early_step_done_below_threshold_lets_the_turn_act():
     scripts = ["click 10 10\n", 'click 20 20\ndone "x"\n']
     decider = FakeDecider({"risk": 0, "step_done": 0.6}, delay_s=0.05)
     brain, provider, backend, _ = make(scripts, decider=decider, app_response_timeout_s=0.05)
     brain.cfg.dry_run = False
+    _screen_moves_after_each_action(brain)  # a click that changes nothing is not done (public #624)
     result = asyncio.run(brain.run("t"))
     assert result.status == "done" and result.turns == 2 and result.summary == "x"
     assert len(clicks(backend)) == 2
@@ -243,6 +257,7 @@ def test_step_done_timeout_does_not_report_success_or_repeat_an_action():
         'click 10 10\ndone "selected"\n', decider=TimeoutDecider({"risk": 0}),
         dry_run=False, app_response_timeout_s=0.01,
     )
+    _screen_moves_after_each_action(brain)  # the click selected the row
     result = asyncio.run(brain.run("select the row"))
     assert result.status == "unverified" and result.verified_p is None
     assert result.summary == "selected" and "step_done" in result.error

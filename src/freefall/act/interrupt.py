@@ -7,6 +7,7 @@ Monitoring permission; without it the tap cannot be created and we warn instead.
 """
 from __future__ import annotations
 
+import math
 import sys
 import threading
 import time
@@ -24,19 +25,30 @@ class UserInputMonitor:
         killswitch: KillSwitch,
         on_user_input: Callable[[str], None] | None = None,
         on_kill: Callable[[], None] | None = None,
+        *,
+        mouse_move_threshold_px: float = 45.0,
     ):
         self.killswitch = killswitch
         self.on_user_input = on_user_input
         self.on_kill = on_kill
+        self.mouse_move_threshold_px = float(mouse_move_threshold_px)
         self.last_user_input: float | None = None  # time.monotonic
         self.user_events = 0
         self.error: str | None = None
         self._loop = None
         self._thread: threading.Thread | None = None
         self._ready = threading.Event()
+        self._move_anchor: tuple[int, int, float] | None = None
 
     # Exposed for tests: feed a synthetic event description.
-    def handle(self, kind: str, keycode: int | None, tagged: bool, now: float | None = None) -> None:
+    def handle(
+        self,
+        kind: str,
+        keycode: int | None,
+        tagged: bool,
+        now: float | None = None,
+        pos: tuple[int, int] | None = None,
+    ) -> None:
         if tagged:
             return
         now = time.monotonic() if now is None else now
@@ -44,6 +56,18 @@ class UserInputMonitor:
             if self.killswitch.on_escape(now) and self.on_kill:
                 self.on_kill()
                 return
+        # Filter tiny unintentional desk/hand mouse jitters (< mouse_move_threshold_px)
+        # so they never chop off a streaming LLM command mid-sentence.
+        if kind == "mouse_move" and pos is not None and self.mouse_move_threshold_px > 0:
+            px, py = int(pos[0]), int(pos[1])
+            anchor = self._move_anchor
+            if anchor is None or (now - anchor[2]) > 0.65:
+                self._move_anchor = (px, py, now)
+                return
+            dist = math.hypot(px - anchor[0], py - anchor[1])
+            if dist < self.mouse_move_threshold_px:
+                return
+            self._move_anchor = (px, py, now)
         self.last_user_input = now
         self.user_events += 1
         if self.on_user_input:

@@ -25,6 +25,7 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
+from ..open_links import SCHEME
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate, Verdict
 from ..safety.killswitch import KillSwitch
@@ -65,6 +66,24 @@ class BrainConfig:
     # here with feedback to use `open "App"`, and the rest of that turn is
     # skipped: its typing would land in the target app instead.
     background: bool = False
+    # Perception strategy: "vision" (always attach screenshot), "hybrid" (use
+    # live Windows UIA + window list and skip screenshots when UIA coverage is
+    # complete, refreshing visually every few turns or on error), or "uia".
+    perception: str = "vision"
+    # Ignore tiny mouse_move events right after a task starts (e.g. hand leaving
+    # the Send button) before any action has run. Clicks, keys and Esc x2 are
+    # never ignored.
+    startup_mouse_grace_s: float = 0.0
+    # Match single-action instant commands ("open Calculator", "打开计算器")
+    # locally in < 10 ms before invoking the LLM.
+    allow_instant: bool = False
+    # Draw Set-of-Mark `#N` visual badges onto the JPEG sent to the LLM (~15 ms).
+    som_overlay: bool = False
+    som_jpeg_quality: int = 78
+    # Allow a single brief `# think: ...` reasoning line before commands.
+    short_think: bool = False
+    # Classic turbo mode: aggressively skip screenshots even on browsers when UIA >= 6.
+    aggressive_skip_image: bool = False
 
 
 # Shortcuts the system handles, not the app in front (macOS names).
@@ -153,6 +172,10 @@ class Brain:
         user_idle: Callable[[], float] | None = None,
         pointer=None,
         elements=None,
+        win_perception=None,
+        kick_capture: Callable[[], None] | None = None,
+        frontmost_fn: Callable[[], str | None] | None = None,
+        overlay_summary_fn: Callable[[], list[str]] | None = None,
     ):
         self.provider = provider
         # Pointer lane for `point "..."` lines; None = not available here.
@@ -160,7 +183,17 @@ class Brain:
         # Accessibility element tables from the client (elements.ElementStore);
         # None = no tables here, coordinates only.
         self.elements = elements
+        self.win_perception = win_perception
+        self._kick_capture = kick_capture
+        self._frontmost_fn = frontmost_fn
+        self._overlay_summary_fn = overlay_summary_fn
         self.table = None  # the table shown to the model this turn
+        self._consecutive_text_turns = 0
+        self._had_turn_error = False
+        self._last_fg_hwnd = 0
+        self._run_start_mono = 0.0
+        self._last_turn_sig: tuple[str, ...] = ()
+        self._repeat_streak = 0
         self.decider = decider
         self.ring = ring
         self.space = coordinate_space(provider, (config or BrainConfig()).coordinate_space)
@@ -185,6 +218,8 @@ class Brain:
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._last_dispatch_t: float | None = None
+        self._last_mutating_cmd: Command | None = None
+        self._changes_at_mutation: int | None = None
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
@@ -205,6 +240,14 @@ class Brain:
 
     def interrupt(self, reason: str = "user input") -> None:
         """Called from the input monitor (any thread) when the user takes over."""
+        if (
+            reason == "user mouse_move"
+            and self.cfg.startup_mouse_grace_s > 0
+            and self._run_start_mono > 0
+            and not self.confirmed
+            and (time.monotonic() - self._run_start_mono) < self.cfg.startup_mouse_grace_s
+        ):
+            return
         self.interrupted.set()
         self._log("interrupt", reason=reason)
 
@@ -379,10 +422,14 @@ class Brain:
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
             return
+        changes0 = getattr(self.ring, "changes", None)
         res = await self.executor.execute(cmd, frame)
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
+            if res.error is None:
+                self._last_mutating_cmd = cmd
+                self._changes_at_mutation = changes0
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -391,9 +438,11 @@ class Brain:
         self.confirmed.append(f"{cmd.as_written} ({status})")
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "open" and res.error is None:
-            self._opened = cmd.args["text"]
+            raw_open = str(cmd.args.get("text") or "").strip()
+            self._opened = None if SCHEME.match(raw_open) else raw_open
         if res.error:
             timing.extra["error"] = res.error
+            self._had_turn_error = True
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
         self._finish_timing(timing)
 
@@ -524,8 +573,35 @@ class Brain:
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
-        self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
+        win_lines: list[str] | None = None
+        windows = []
+        uia_ms = 0.0
+        if self.elements is not None:
+            self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height)
+        elif self.win_perception is not None:
+            self.table, win_lines, windows, uia_ms = await asyncio.to_thread(
+                self.win_perception.read_turn_state, frame
+            )
+            fg = self.win_perception.last_foreground
+            self._last_fg_hwnd = fg.hwnd if fg is not None else 0
+        else:
+            self.table = None
         table = self.table
+        skip_image = False
+        if self.win_perception is not None and not self.cfg.guide:
+            from ..win_uia import should_skip_image
+
+            skip_image = should_skip_image(
+                perception=self.cfg.perception,
+                task=self.task,
+                table=table,
+                windows=windows,
+                turn=turn,
+                consecutive_text_turns=self._consecutive_text_turns,
+                had_error_or_reject=self._had_turn_error,
+                has_extra_images=bool(self.extra_images),
+                aggressive_skip_image=self.cfg.aggressive_skip_image,
+            )
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -533,6 +609,14 @@ class Brain:
             if t.app_response_t is not None and t.feedback_t is None and t.extra.get("app_frame_seq", 1 << 30) <= frame.seq:
                 t.feedback_t = request_t
         cursor_px = self._cursor_px(frame)
+        overlay_lines: list[str] | None = None
+        if self._overlay_summary_fn is not None:
+            try:
+                ov = self._overlay_summary_fn()
+                if ov:
+                    overlay_lines = ov
+            except Exception:
+                overlay_lines = None
         a = self.tasks.active()
         context = build_context(
             task=self.task,
@@ -553,19 +637,55 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             background=self.cfg.background,
+            window_lines=win_lines,
+            overlay_lines=overlay_lines,
+            image_attached=not skip_image,
         )
         self.feedback = []
-        images = list(frames) + self.extra_images
+        som_applied = False
+        if skip_image:
+            images = []
+            self._consecutive_text_turns += 1
+        else:
+            out_frames = list(frames)
+            if self.cfg.som_overlay and not self.cfg.guide and table and len(table) > 0 and out_frames:
+                from ..win_uia import annotate_frame_with_elements
+
+                annotated = annotate_frame_with_elements(
+                    out_frames[-1], table, jpeg_quality=self.cfg.som_jpeg_quality
+                )
+                if annotated is not out_frames[-1]:
+                    out_frames[-1] = annotated
+                    som_applied = True
+            images = out_frames + self.extra_images
+            self._consecutive_text_turns = 0
         self.extra_images = []
-        prompt = system_prompt(self.space, pointer=self.pointer is not None and not self.cfg.guide, elements=bool(table),
-                               guide=self.cfg.guide)
-        messages = [Message("system", prompt), Message("user", context)]
-        self.print(
-            f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
-            f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
+        prompt = system_prompt(
+            self.space,
+            pointer=self.pointer is not None and not self.cfg.guide,
+            elements=bool(table),
+            guide=self.cfg.guide,
+            short_think=self.cfg.short_think and not self.cfg.guide,
+            som=som_applied,
         )
+        messages = [Message("system", prompt), Message("user", context)]
+        el_count = len(table) if table else 0
+        if skip_image:
+            self.print(
+                f"turn {turn}: UIA fast-path ({el_count} el, {uia_ms:.0f} ms, text-only) -> {self.provider.name}"
+            )
+        elif self.win_perception is not None:
+            self.print(
+                f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
+                f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB + {el_count} el ({uia_ms:.0f} ms) -> {self.provider.name}"
+            )
+        else:
+            self.print(
+                f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
+                f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
+            )
         self._log("turn", turn=turn, frame_seq=frame.seq, frame_t=frame.t, request_t=request_t, context=context,
-                  elements=len(table) if table else 0)
+                  elements=el_count, text_only=skip_image, uia_ms=uia_ms if self.win_perception else None)
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
         queue: asyncio.Queue = asyncio.Queue()
@@ -601,6 +721,7 @@ class Brain:
         timing_obj = None
 
         done_queued = False
+        turn_cmds: list[str] = []
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
             nonlocal n_cmds, done_queued
@@ -615,9 +736,12 @@ class Brain:
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
+                    self._had_turn_error = True
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
                 n_cmds += 1
+                if p.verb not in ("done", "say", "note"):
+                    turn_cmds.append(p.raw.strip().lower())
                 t = ActionTiming(
                     turn=turn,
                     index=n_cmds,
@@ -684,14 +808,39 @@ class Brain:
             commands=n_cmds,
             text="".join(text_parts),
             prose=parser.prose[-5:],
+            thoughts=parser.thoughts[-2:],
             ttft_ms=ttft,
             input_tokens=getattr(pt, "input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
         )
         if n_cmds == 0:
+            self._had_turn_error = True
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:
                 self.print(f"model prose (ignored): {parser.prose[-1][:160]!r}")
+        else:
+            # Zero-latency anti-loop detector: if the model repeats the exact same
+            # command sequence across consecutive turns, force a fresh visual turn
+            # and inject a clear course-correction prompt.
+            sig = tuple(turn_cmds[:6])
+            if sig and sig == self._last_turn_sig:
+                self._repeat_streak += 1
+                self._had_turn_error = True
+                sample = "; ".join(sig[:3])
+                self.feedback.append(
+                    f"STUCK WARNING: You repeated the exact same command(s) ({sample}) "
+                    f"{self._repeat_streak + 1} turns in a row. Do NOT repeat them again. "
+                    "Inspect the updated screenshot carefully and switch strategy "
+                    "(try a different element #N, keyboard shortcut, or visible target)."
+                )
+                self.print(f"anti-loop warning: repeated ({sample}) x{self._repeat_streak + 1}")
+            else:
+                self._last_turn_sig = sig
+                self._repeat_streak = 0
+            if n_cmds > 12:
+                self.feedback.append(
+                    "Keep each turn to at most 6 commands so you can check the updated screen before continuing."
+                )
         # App-response watchers keep running into the next turn: they only
         # fill in clocks, and the loop waits for the screen to react itself.
         return n_cmds, stopped
@@ -743,10 +892,71 @@ class Brain:
             return False
         return rect[2] * rect[3] < self.cfg.replan_min_area * f.width * f.height
 
-    async def _settle(self) -> None:
-        """Wait (bounded) until the screen shows a reaction to our last action."""
-        if not self.cfg.dry_run and self._last_dispatch_t is not None:
-            await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
+    def _moved_since_mutation(self) -> bool:
+        """True if the frame ring recorded a changed frame since the last mutating command."""
+        c0 = self._changes_at_mutation
+        changes = getattr(self.ring, "changes", 0)
+        return c0 is not None and changes > c0
+
+    async def _settle(self) -> bool:
+        """Wait (bounded) until the screen or foreground window reacts to our last action.
+
+        Returns True when a click / double-click / el_press / Return produced NO visible
+        screen change (ported from Freefall v0.2.0), injecting corrective feedback so the
+        model never assumes a missed click succeeded.
+        """
+        if self.cfg.dry_run or self._last_dispatch_t is None:
+            self._last_mutating_cmd = None
+            return False
+        if self._kick_capture:
+            self._kick_capture()
+        reacted = False
+        if self.win_perception is None:
+            changed = await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
+            reacted = changed is not None or self._moved_since_mutation()
+        else:
+            from ..win_uia import foreground_hwnd
+
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self.cfg.app_response_timeout_s
+            base_hwnd = self._last_fg_hwnd
+            while True:
+                if self.ring.changed_after(self._last_dispatch_t) is not None or self._moved_since_mutation():
+                    reacted = True
+                    break
+                cur_hwnd = foreground_hwnd()
+                if base_hwnd and cur_hwnd and cur_hwnd != base_hwnd:
+                    # Newly activated window: let it paint briefly, grab one fresh frame, then continue immediately.
+                    await asyncio.sleep(0.10)
+                    if self._kick_capture:
+                        self._kick_capture()
+                    await self.ring.wait_change_after(self._last_dispatch_t, 0.12)
+                    reacted = True
+                    break
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(0.025, remaining))
+
+        no_change = False
+        cmd = self._last_mutating_cmd
+        self._last_mutating_cmd = None
+        if not reacted and cmd is not None:
+            if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
+                no_change = True
+                self._had_turn_error = True
+                self.feedback.append(
+                    f"No visible screen change after {cmd.as_written}. "
+                    "In web browsers or dialogs, Return may not submit: try clicking the Search/Submit button or focusing the field first."
+                )
+            elif cmd.verb in ("click", "double", "el_press"):
+                no_change = True
+                self._had_turn_error = True
+                self.feedback.append(
+                    f"No visible screen change after {cmd.as_written}. "
+                    "Verify the target position or try a different element #N / shortcut."
+                )
+        return no_change
 
     async def _app_state(self, frame: Frame) -> str:
         """Element names and values for a step_done question, so a decider
@@ -761,6 +971,11 @@ class Brain:
 
     def frontmost_app(self) -> str | None:
         """The frontmost app's name, when the client reports it (None: unknown)."""
+        if self._frontmost_fn is not None:
+            try:
+                return self._frontmost_fn()
+            except Exception:
+                return None
         return None
 
     def _app_check(self) -> str | None:
@@ -826,14 +1041,58 @@ class Brain:
                 self.print(f"released held input: {' '.join(e.describe() for e in released)}")
             raise
 
+    async def _try_instant(self, task: str, frame: Frame) -> RunResult | None:
+        """Run a simple single-action command locally (< 10 ms) without an LLM call."""
+        from .. import instant
+
+        intent = instant.match(task)
+        if intent is None:
+            return None
+        cursor_px = self._cursor_px(frame)
+        try:
+            lines = instant.plan(intent, frame.width, frame.height, pointer=cursor_px)
+        except instant.InstantError:
+            return None
+        cmds = [parse_line(line, width=frame.width, height=frame.height) for line in lines]
+        if not cmds or any(not isinstance(c, Command) for c in cmds):
+            return None
+        self.print(f"instant: {task!r} -> {'; '.join(lines)} (0 ms, no model)")
+        n_before = len(self.timings)
+        for idx, cmd in enumerate(cmds, 1):
+            assert isinstance(cmd, Command)
+            now = self.clock.now()
+            t = ActionTiming(0, idx, cmd.raw, frame.t, now, now, now, now)
+            self.print(f"cmd 0.{idx}  {cmd.raw}")
+            await self._dispatch(cmd, t, frame)
+            if t.extra.get("error"):
+                # Fall back to the LLM planner if the instant command failed (e.g. app not found).
+                return None
+        summary = f"instant: {'; '.join(lines)}"
+        result = RunResult("done", summary=summary, turns=0, commands=len(self.timings) - n_before, timings=self.timings)
+        for t in self.timings:
+            self._log("timing", **t.to_dict())
+        self._log("run_done", status=result.status, summary=result.summary, turns=0, commands=result.commands, error=None)
+        return result
+
     async def _run(self, task: str) -> RunResult:
         self.task = task
+        self._run_start_mono = time.monotonic()
+        self._consecutive_text_turns = 0
+        self._had_turn_error = False
+        self._last_turn_sig = ()
+        self._repeat_streak = 0
+        self._last_mutating_cmd = None
+        self._changes_at_mutation = None
         start = self.clock.now()
         if self.tasks.active() is None:
             self.tasks.add(task, activate=True)
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
+        if self.cfg.allow_instant and not self.cfg.guide:
+            fast = await self._try_instant(task, first)
+            if fast is not None:
+                return fast
         if self.transcript:
             await self.ground_target(self.transcript[-1], first)
         else:
@@ -872,6 +1131,7 @@ class Brain:
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
             self._turn_verbs = set()
+            self._had_turn_error = False
             turn_task = asyncio.create_task(self._turn(turn))
             if early is not None:
                 try:
@@ -917,6 +1177,20 @@ class Brain:
                 break
             if self._done_summary is not None:
                 summary = self._done_summary
+                acted = self._last_mutating_cmd is not None
+                if (self.cfg.verify_done or acted) and not self.cfg.dry_run and await self._settle():
+                    self.print("done refused: the last action changed nothing on screen")
+                    self._log("done_check", ok=False, reason="no visible change after the last action")
+                    self.feedback.append(
+                        "You wrote done, but your last action changed nothing on screen, so it did not take effect. "
+                        "If the task was already complete before it, reply with done alone; otherwise try another way."
+                    )
+                    if turn < self.cfg.max_turns:
+                        self._done_summary = None
+                        continue
+                    result.status, result.summary = "unverified", summary
+                    result.error = "model said done but its last action changed nothing on screen (no turns left)"
+                    break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:

@@ -127,10 +127,12 @@ def run_hook(monitor) -> None:
     def mouse_proc(n_code, wparam, lparam):
         if n_code >= 0:
             try:
-                parsed = mouse_event(int(wparam), MSLLHOOKSTRUCT.from_address(int(lparam)))
+                info = MSLLHOOKSTRUCT.from_address(int(lparam))
+                parsed = mouse_event(int(wparam), info)
                 if parsed:
                     kind, tagged = parsed
-                    monitor.handle(kind, None, tagged)
+                    pos = (int(info.pt.x), int(info.pt.y)) if kind == "mouse_move" else None
+                    monitor.handle(kind, None, tagged, pos=pos)
             except Exception:
                 pass
         return user32.CallNextHookEx(None, n_code, wparam, lparam)

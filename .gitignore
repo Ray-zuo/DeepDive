@@ -13,3 +13,10 @@ build/
 dist/
 .pytest_cache/
 *.sqlite
+*.db
+*.db-wal
+*.db-shm
+*.spec
+*.bak
+website/data/
+website/downloads/

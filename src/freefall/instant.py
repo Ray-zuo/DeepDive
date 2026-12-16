@@ -21,7 +21,10 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from dataclasses import dataclass
+
+from .open_links import instant_link
 
 from .act.keys import parse_combo
 from .commands import MAX_TYPE_CHARS, quote
@@ -49,6 +52,12 @@ _REPEAT = re.compile(
     r"|((?:a\s+)?(?:little|tiny|bit|wee)(?:\s+bit)?\s+more))$",
     re.I,
 )
+_ZH_POLITE = re.compile(r"^(?:请你?|帮我|麻烦你?|给我|请帮我|你)+")
+_ZH_TASKY = re.compile(r"(并|并且|然后|再去?|去|给|在|发送|发个|发一条|发消息|输入|打字|写入|点击|搜索|查找|查一下|看看|[,，。；;!?！？])")
+_ZH_OPEN = re.compile(r"^(?:打开|启动|切到|切换到)\s*(.+?)(?:应用|软件|程序|窗口)?$")
+_ZH_SCROLL = re.compile(r"^(?:往|向)?(上|下)(?:滚动|滑|翻页)(?:(\d{1,2})次)?$")
+_ZH_ZOOM = re.compile(r"^(放大|缩小)(?:页面|一点)?$")
+_ZH_TAB = re.compile(r"^(?:切到|切换到)?(下|上)一个标签页?$")
 
 
 class InstantError(ValueError):
@@ -114,6 +123,9 @@ def match(text: str, *, last_scroll: tuple[float, int, int] | None = None, now: 
         return Intent("type", text=body)
 
     if verb == "open" and rest:
+        link = instant_link(rest.strip().strip("\"'"))
+        if link is not None and len(link) <= MAX_OPEN_CHARS and " " not in link:
+            return Intent("open", text=link)
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
         name = re.sub(r"\s+(app|application)$", "", name, flags=re.I).strip()
         name = re.sub(r"\s+folder$", "", name, flags=re.I).strip()
@@ -149,7 +161,8 @@ def match(text: str, *, last_scroll: tuple[float, int, int] | None = None, now: 
 
     m = _ZOOM.match(low)
     if m:
-        return Intent("press", keys=("cmd", "=") if m.group(1) == "in" else ("cmd", "-"))
+        mod = "control" if sys.platform == "win32" else "cmd"
+        return Intent("press", keys=(mod, "=") if m.group(1) == "in" else (mod, "-"))
 
     if verb == "press" and rest:
         chord = re.sub(r"^(the\s+)", "", rest, flags=re.I)
@@ -176,6 +189,28 @@ def match(text: str, *, last_scroll: tuple[float, int, int] | None = None, now: 
         t, dx, dy = last_scroll
         if 0 <= now - t <= REPEAT_WINDOW_S and (dx or dy):
             return Intent("repeat", dx=dx, dy=dy, scale=0.5 if m.group(2) else 1.0)
+
+    # Compact Chinese single-action instant commands (multi-step phrases fall through to the model).
+    zh = _ZH_POLITE.sub("", s).strip(" 。！？!?")
+    if zh and not _ZH_TASKY.search(zh):
+        if zm := _ZH_OPEN.match(zh):
+            name = zm.group(1).strip()
+            link = instant_link(name)
+            if link is not None and len(link) <= MAX_OPEN_CHARS and " " not in link:
+                return Intent("open", text=link)
+            if name and len(name) <= MAX_OPEN_CHARS and len(name) <= 16 and name not in {"它", "这个", "那个", "新标签页", "网页"}:
+                return Intent("open", text=name)
+        if zm := _ZH_SCROLL.match(zh):
+            sign = 1 if zm.group(1) == "下" else -1
+            notches = int(zm.group(2)) if zm.group(2) else DEFAULT_NOTCHES
+            if 1 <= notches <= MAX_NOTCHES:
+                return Intent("scroll", dy=sign * notches * NOTCH_PX)
+        if zm := _ZH_ZOOM.match(zh):
+            mod = "control" if sys.platform == "win32" else "cmd"
+            return Intent("press", keys=(mod, "=") if zm.group(1) == "放大" else (mod, "-"))
+        if zm := _ZH_TAB.match(zh):
+            keys = ("control", "tab") if zm.group(1) == "下" else ("control", "shift", "tab")
+            return Intent("press", keys=keys)
     return None
 
 

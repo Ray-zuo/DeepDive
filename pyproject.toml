@@ -75,6 +75,9 @@ dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", 
 
 [project.scripts]
 freefall = "freefall.cli:main"
+freefall-ui = "freefall.win_ui:main"
+freefall-fast-mcp = "freefall.mcp.fast_win:main"
+freefall-dsh-setup = "freefall.mcp.dsh_setup:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

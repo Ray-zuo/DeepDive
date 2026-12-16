@@ -18,6 +18,7 @@ DEFAULT_PING_MODELS = {
     "anthropic": "anthropic:claude-haiku-5-5",
     "gemini": "gemini:gemini-3.1-flash-lite",
     "openrouter": "openrouter:google/gemini-3.1-flash-lite",
+    "deepseek": "deepseek:deepseek-flash",
 }
 
 
@@ -35,6 +36,7 @@ def _config_from_args(args) -> Config:
         "provider": getattr(args, "provider", None),
         "decider": getattr(args, "decider", None),
         "max_turns": getattr(args, "max_turns", None),
+        "max_edge": getattr(args, "max_edge", None),
         "fps": getattr(args, "fps", None),
         "display": getattr(args, "display", None),
         "stt": getattr(args, "stt", None),
@@ -62,6 +64,7 @@ def _key_vendor(spec: str) -> str | None:
         "openai-decisions": "openai", "decisions": "openai", "jev": "typesafe",
         "claude": "anthropic", "google": "gemini", "gemini-live": "gemini", "gemini-computer-use": "gemini",
         "openai-realtime": "openai", "realtime": "openai",
+        "deepseek-thinking": "deepseek",
     }.get(vendor, vendor)
 
 
@@ -201,7 +204,7 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
 
 
 KEY_ENV_FOR = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY",
-               "openrouter": "OPENROUTER_API_KEY"}
+               "openrouter": "OPENROUTER_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
 
 # Freefall.app: provider names in Settings -> brain vendor. Keys live in the
 # login Keychain (service ai.freefall.app, account = env var name) and reach
@@ -306,7 +309,7 @@ def doctor_fixes(perms: list[tuple[str, str, str]], key_vendors: set[str], local
     vendor, _ = split_spec(cfg.provider)
     usable = bool(key_vendors) or bool(local_up)
     if not usable and sys.platform == "win32":
-        fixes.append("No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
+        fixes.append("No model is reachable. Set $env:DEEPSEEK_API_KEY or $env:OPENROUTER_API_KEY in PowerShell, or start Ollama. "
                      "For an offline demo run freefall run --provider fake:demo --text hi")
     elif not usable:
         fixes.append("No model is reachable: no API key in the environment and no local server running. Pick one: "
@@ -409,7 +412,7 @@ def cmd_doctor(args) -> int:
     except Exception as exc:
         print(f"\nDisplays: error {exc}")
     print("\nProvider keys (env var names only, values never printed):")
-    for vendor in ("openai", "anthropic", "gemini", "openrouter", "openai-compatible", "typesafe", "deepgram"):
+    for vendor in ("openai", "anthropic", "gemini", "openrouter", "deepseek", "openai-compatible", "typesafe", "deepgram"):
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")
@@ -513,14 +516,31 @@ async def _run_async(args, cfg: Config) -> int:
     tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     from .act.ax import element_chain
 
+    win_perception = None
+    perception_mode = getattr(args, "perception", None) or ("hybrid" if sys.platform == "win32" else "vision")
+    if sys.platform == "win32":
+        from .win_uia import WindowsPerception
+
+        win_perception = WindowsPerception()
+
+    settle_timeout = cfg.app_response_timeout_s
+    if sys.platform == "win32" and settle_timeout == 1.5:
+        settle_timeout = 0.85
+
     brain = Brain(
         provider=provider, decider=decider, ring=ring, executor=executor, gate=gate, clock=clock,
         telemetry=tele, tasks=tasks, killswitch=killswitch, printer=out, cursor=cursor_position,
         ax_chain=None if sys.platform == "win32" else element_chain,
+        win_perception=win_perception,
+        kick_capture=capturer.kick,
+        frontmost_fn=win_perception.frontmost_name if win_perception is not None else None,
         config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
-                           frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=cfg.app_response_timeout_s,
+                           frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=settle_timeout,
                            coordinate_space=cfg.coordinate_space,
-                           dry_run=not live, show_events=not args.quiet),
+                           dry_run=not live, show_events=not args.quiet,
+                           perception=perception_mode,
+                           startup_mouse_grace_s=0.45 if (sys.platform == "win32" and live) else 0.0,
+                           allow_instant=sys.platform == "win32"),
     )
 
     monitor = None
@@ -571,6 +591,8 @@ async def _run_async(args, cfg: Config) -> int:
     finally:
         executor.release_all()
         capturer.stop()
+        if win_perception is not None:
+            win_perception.close()
         if monitor:
             monitor.stop()
         if voice_task:
@@ -800,6 +822,9 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--live", action="store_true", help="inject real input")
     r.add_argument("--yes-live", action="store_true", help="skip the interactive live-mode confirmation")
     r.add_argument("--max-turns", type=int)
+    r.add_argument("--max-edge", type=int, help="max screenshot edge in px (e.g. 960 for faster vision)")
+    r.add_argument("--perception", choices=["hybrid", "uia", "vision"],
+                   help="Windows perception mode: hybrid (default, UIA + smart vision), uia, or vision")
     r.add_argument("--fps", type=float)
     r.add_argument("--runs-dir")
     r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only on Windows)")
@@ -850,6 +875,13 @@ def build_parser() -> argparse.ArgumentParser:
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
     mcp.set_defaults(func=cmd_mcp)
+    fmcp = sub.add_parser("fast-mcp", help="high-speed Windows hybrid UIA + vision Computer-Use MCP server")
+    fmcp.add_argument("--http", metavar="127.0.0.1:8767")
+    fmcp.add_argument("--dry-run", action="store_true", help="simulate actions without injecting OS input")
+    fmcp.add_argument("--max-edge", type=int, default=960, help="default max screenshot edge in px (default: 960)")
+    fmcp.add_argument("--setup-dsh", action="store_true", help="auto-configure this MCP server in DeepSeek Harness (dsh)")
+    fmcp.add_argument("--profile", help="DeepSeek Harness profile name when using --setup-dsh")
+    fmcp.set_defaults(func=cmd_fast_mcp)
     return p
 
 
@@ -936,6 +968,21 @@ def cmd_serve(args):
 def cmd_mcp(args):
     from .mcp import run
     run(args.http)
+
+
+def cmd_fast_mcp(args):
+    if getattr(args, "setup_dsh", False):
+        from .mcp.dsh_setup import main as dsh_main
+
+        dsh_argv = ["--max-edge", str(args.max_edge)]
+        if args.dry_run:
+            dsh_argv.append("--dry-run-mcp")
+        if getattr(args, "profile", None):
+            dsh_argv.extend(["--profile", args.profile])
+        return dsh_main(dsh_argv)
+    from .mcp.fast_win import run_fast_mcp
+
+    run_fast_mcp(http=args.http, live=not args.dry_run, max_edge=args.max_edge)
 
 
 def main(argv: list[str] | None = None) -> int:

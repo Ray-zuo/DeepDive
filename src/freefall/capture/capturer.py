@@ -40,9 +40,14 @@ class Capturer:
         self.gate = gate or ChangeGate()
         self.on_frame = on_frame
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self.stats = {"grabs": 0, "kept": 0, "errors": 0, "grab_ms": 0.0, "encode_ms": 0.0}
         self.last_error: str | None = None
+
+    def kick(self) -> None:
+        """Wake the capture loop immediately so post-action changes are observed right away."""
+        self._wake.set()
 
     def capture_once(self) -> Frame | None:
         t = self.clock.now()
@@ -80,6 +85,7 @@ class Capturer:
     def _run(self) -> None:
         period = 1.0 / max(self.fps, 0.1)
         while not self._stop.is_set():
+            self._wake.clear()
             start = time.monotonic()
             try:
                 self.capture_once()
@@ -87,16 +93,27 @@ class Capturer:
                 self.stats["errors"] += 1
                 self.last_error = str(exc)
             elapsed = time.monotonic() - start
-            self._stop.wait(max(0.0, period - elapsed))
+            wait_s = max(0.0, period - elapsed)
+            if wait_s > 0:
+                self._wake.wait(wait_s)
 
     def start(self) -> "Capturer":
         if self._thread is None:
+            self._stop.clear()
+            self._wake.clear()
             self._thread = threading.Thread(target=self._run, name="freefall-capture", daemon=True)
             self._thread.start()
         return self
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         if self._thread:
             self._thread.join(timeout=2.0)
             self._thread = None
+        closer = getattr(self.backend, "close", None)
+        if callable(closer):
+            try:
+                closer()
+            except Exception:
+                pass

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DeepDive 数据后台 · 访问与下载统计</title>
+  <style>
+    :root {
+      --bg: #08080A;
+      --s1: #0F1014;
+      --s2: #16181F;
+      --border: rgba(255,255,255,0.09);
+      --text: #F4F4F5;
+      --muted: #A1A1AA;
+      --dim: #6B6B76;
+      --signal: #FF5C28;
+      --blue: #4F8EF7;
+      --green: #10B981;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      font-size: 13px;
+    }
+    .mono { font-family: "JetBrains Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 20px 60px; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 22px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 32px; height: 32px; border-radius: 8px; }
+    .brand h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+      background: var(--s2); border: 1px solid var(--border); font-size: 11px; color: var(--muted);
+    }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button, a.btn {
+      font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+      padding: 7px 13px; border-radius: 9px; border: 1px solid var(--border);
+      background: var(--s2); color: var(--text); text-decoration: none;
+    }
+    button:hover, a.btn:hover { background: #1F222C; }
+    .btn-primary { background: var(--signal); border-color: var(--signal); color: #FFF; }
+    .btn-primary:hover { background: #FF7143; }
+
+    /* Login Card */
+    .login-box {
+      max-width: 380px; margin: 12vh auto; padding: 28px; border-radius: 16px;
+      background: var(--s1); border: 1px solid var(--border);
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+    }
+    .login-box h2 { margin: 0 0 6px; font-size: 17px; }
+    .login-box p { margin: 0 0 18px; color: var(--muted); font-size: 12px; }
+    input[type="password"] {
+      width: 100%; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+      font-size: 13px; outline: none; margin-bottom: 12px;
+    }
+    input[type="password"]:focus { border-color: var(--signal); }
+    .err { color: #FF6B84; font-size: 12px; min-height: 18px; margin-bottom: 8px; }
+
+    /* KPI Grid */
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .kpi {
+      padding: 16px; border-radius: 14px; background: var(--s1); border: 1px solid var(--border);
+    }
+    .kpi .label { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+    .kpi .val { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+    .kpi .sub { font-size: 11px; color: var(--dim); margin-top: 4px; }
+    .c-orange { color: var(--signal); }
+    .c-blue { color: var(--blue); }
+    .c-green { color: var(--green); }
+
+    .card {
+      background: var(--s1); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px 18px; margin-bottom: 18px;
+    }
+    .card h3 { margin: 0 0 12px; font-size: 13.5px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+
+    /* 14-day Chart */
+    .chart {
+      display: grid; grid-template-columns: repeat(14, 1fr); gap: 6px;
+      height: 160px; align-items: end; padding-top: 12px;
+    }
+    .bar-col { display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 4px; }
+    .bars { display: flex; align-items: flex-end; gap: 3px; height: 126px; width: 100%; justify-content: center; }
+    .b-pv { width: 10px; border-radius: 3px 3px 0 0; background: var(--blue); min-height: 2px; transition: height .2s; }
+    .b-dl { width: 10px; border-radius: 3px 3px 0 0; background: var(--signal); min-height: 2px; transition: height .2s; }
+    .bar-day { font-size: 10px; color: var(--dim); }
+
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 860px) { .two-col { grid-template-columns: 1fr; } }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+    th { color: var(--dim); font-weight: 500; font-size: 11px; }
+    td { color: #D4D4D8; word-break: break-all; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div id="loginView" class="login-box">
+    <h2>DeepDive 数据后台</h2>
+    <p>请输入管理员密码查看 apidetect.top 访问量与下载统计。</p>
+    <input id="pwdInput" type="password" placeholder="管理员密码" autocomplete="current-password" />
+    <div id="loginErr" class="err"></div>
+    <button class="btn-primary" style="width:100%;padding:10px;" onclick="doLogin()">进入后台</button>
+  </div>
+
+  <div id="dashView" class="wrap hidden">
+    <div class="topbar">
+      <div class="brand">
+        <img src="/assets/deepdive-icon.png" alt="DeepDive" />
+        <div>
+          <h1>DeepDive 数据监控后台</h1>
+          <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;">
+            <span class="pill mono" id="pillVer">v0.2.0</span>
+            <span class="pill mono" id="pillExe">安装包检测中…</span>
+            <span class="pill mono" id="pillTime">--</span>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <a class="btn" href="/" target="_blank">打开下载页</a>
+        <a class="btn" href="/api/admin/export.csv?type=downloads">导出下载 CSV</a>
+        <a class="btn" href="/api/admin/export.csv?type=visits">导出访问 CSV</a>
+        <button class="btn-primary" onclick="loadStats()">刷新数据</button>
+        <button onclick="doLogout()">退出登录</button>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="label">总访问量 (PV)</div><div class="val c-blue mono" id="kPv">0</div><div class="sub mono" id="kPvSub">今日 +0</div></div>
+      <div class="kpi"><div class="label">独立访客 (UV)</div><div class="val mono" id="kUv">0</div><div class="sub mono" id="kUvSub">今日 +0</div></div>
+      <div class="kpi"><div class="label">累计下载次数</div><div class="val c-orange mono" id="kDl">0</div><div class="sub mono" id="kDlSub">今日 +0 · 独立 0</div></div>
+      <div class="kpi"><div class="label">下载转化率</div><div class="val c-green mono" id="kConv">0%</div><div class="sub mono" id="kBw">累计流量 0 GB</div></div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <span>近 14 天趋势</span>
+        <span style="font-size:11px;font-weight:400;color:var(--muted);">
+          <span style="color:var(--blue);">■</span> 访问 PV &nbsp;
+          <span style="color:var(--signal);">■</span> 下载量
+        </span>
+      </h3>
+      <div id="trendChart" class="chart"></div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h3>来源 Top 10 (Referer)</h3>
+        <table><thead><tr><th>来源</th><th style="width:70px;">次数</th></tr></thead><tbody id="tbRef"></tbody></table>
+      </div>
+      <div class="card">
+        <h3>访客系统分布 & 页面事件</h3>
+        <table><thead><tr><th>系统 / 事件</th><th style="width:70px;">次数</th></tr></thead><tbody id="tbOs"></tbody></table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>最近 30 条下载记录</h3>
+      <table>
+        <thead><tr><th>时间 (北京时间)</th><th>脱敏 IP</th><th>文件</th><th>系统</th><th>大小</th><th>来源</th></tr></thead>
+        <tbody id="tbDl"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>最近 30 条访问记录</h3>
+      <table>
+        <thead><tr><th>时间 (北京时间)</th><th>脱敏 IP</th><th>路径</th><th>系统</th><th>来源</th><th>User-Agent</th></tr></thead>
+        <tbody id="tbVis"></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+async function doLogin() {
+  $("loginErr").textContent = "";
+  const password = $("pwdInput").value;
+  const r = await fetch("/api/admin/login", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({password})
+  });
+  if (r.ok) {
+    $("pwdInput").value = "";
+    await loadStats();
+  } else {
+    $("loginErr").textContent = "密码错误，请重试";
+  }
+}
+$("pwdInput").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
+
+async function doLogout() {
+  await fetch("/api/admin/logout", {method: "POST"});
+  $("dashView").classList.add("hidden");
+  $("loginView").classList.remove("hidden");
+}
+
+async function loadStats() {
+  const r = await fetch("/api/admin/stats");
+  if (r.status === 401) {
+    $("dashView").classList.add("hidden");
+    $("loginView").classList.remove("hidden");
+    return;
+  }
+  const d = await r.json();
+  $("loginView").classList.add("hidden");
+  $("dashView").classList.remove("hidden");
+
+  $("pillVer").textContent = d.version;
+  $("pillExe").textContent = d.exe_ready ? `DeepDive.exe 就绪 (${d.exe_mb} MB)` : "DeepDive.exe 走 GitHub 回退";
+  $("pillTime").textContent = "更新: " + d.server_time;
+
+  const s = d.summary;
+  $("kPv").textContent = s.total_pv;
+  $("kPvSub").textContent = `今日 +${s.today_pv} (爬虫过滤 ${s.bot_pv})`;
+  $("kUv").textContent = s.total_uv;
+  $("kUvSub").textContent = `今日 +${s.today_uv}`;
+  $("kDl").textContent = s.total_downloads;
+  $("kDlSub").textContent = `今日 +${s.today_downloads} · 独立 ${s.unique_downloads}`;
+  $("kConv").textContent = s.conversion_pct + "%";
+  $("kBw").textContent = `累计下载流量 ${s.bandwidth_gb} GB`;
+
+  const maxV = Math.max(1, ...d.daily.map(x => Math.max(x.pv, x.downloads)));
+  $("trendChart").innerHTML = d.daily.map(x => {
+    const hp = Math.max(2, Math.round(x.pv / maxV * 116));
+    const hd = Math.max(2, Math.round(x.downloads / maxV * 116));
+    return `<div class="bar-col" title="${x.day}\n访问 PV: ${x.pv} (UV ${x.uv})\n下载: ${x.downloads}">
+      <div class="bars">
+        <div class="b-pv" style="height:${hp}px"></div>
+        <div class="b-dl" style="height:${hd}px"></div>
+      </div>
+      <div class="bar-day mono">${x.day.slice(5)}</div>
+    </div>`;
+  }).join("");
+
+  $("tbRef").innerHTML = (d.top_referers.length ? d.top_referers : [{referer:"暂无数据", count:0}])
+    .map(x => `<tr><td>${esc(x.referer)}</td><td class="mono">${x.count}</td></tr>`).join("");
+
+  const osRows = d.os_distribution.map(x => `<tr><td>[系统] ${esc(x.os)}</td><td class="mono">${x.count}</td></tr>`);
+  const evRows = d.events.map(x => `<tr><td>[事件] ${esc(x.kind)}</td><td class="mono">${x.count}</td></tr>`);
+  $("tbOs").innerHTML = (osRows.concat(evRows).join("")) || `<tr><td colspan="2">暂无数据</td></tr>`;
+
+  $("tbDl").innerHTML = d.recent_downloads.map(x =>
+    `<tr><td class="mono">${esc(x.time)}</td><td class="mono">${esc(x.ip)}</td><td class="mono">${esc(x.filename)}</td><td>${esc(x.os)}</td><td class="mono">${x.mb} MB</td><td>${esc(x.referer)}</td></tr>`
+  ).join("") || `<tr><td colspan="6" style="color:var(--dim);">暂无下载记录</td></tr>`;
+
+  $("tbVis").innerHTML = d.recent_visits.map(x =>
+    `<tr><td class="mono">${esc(x.time)}</td><td class="mono">${esc(x.ip)}</td><td class="mono">${esc(x.path)}</td><td>${esc(x.os)}</td><td>${esc(x.referer)}</td><td style="color:var(--dim);">${esc(x.ua)}</td></tr>`
+  ).join("") || `<tr><td colspan="6" style="color:var(--dim);">暂无访问记录</td></tr>`;
+}
+
+loadStats();
+</script>
+</body>
+</html>

@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DEEPDIVE SOFTWARE · Windows 原生桌面 AI 接管引擎</title>
+  <link rel="icon" type="image/png" href="/assets/deepdive-icon.png" />
+  <style>
+    :root {
+      --bg: #08080A;
+      --surface-1: #0F1012;
+      --surface-2: #16171B;
+      --surface-3: #1F2026;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #F4F4F5;
+      --muted: #A1A1AA;
+      --dim: #63636B;
+      --cta-bg: #FAFAFA;
+      --cta-text: #09090B;
+      --gold: #E08A30;
+      --signal: #FF5C28;
+      --emerald: #10B981;
+      --specular: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+      --shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 20px 52px rgba(0, 0, 0, 0.80);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (max-height: 680px), (max-width: 780px) {
+      html, body { overflow-y: auto; height: auto; min-height: 100%; }
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .mono { font-family: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace; }
+
+    button, a.btn {
+      font-family: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      border-radius: 9px; padding: 6px 12px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      text-decoration: none;
+      transition: background .15s ease, border-color .15s ease, box-shadow .18s ease, transform .08s ease;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled), a.btn:hover { background: var(--surface-3); border-color: var(--border-strong); }
+    button:active:not(:disabled), a.btn:active { transform: scale(0.985); }
+
+    .cta-white {
+      background: var(--cta-bg) !important; border-color: rgba(255,255,255,0.92) !important;
+      color: var(--cta-text) !important; font-weight: 600 !important;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.45), inset 0 1px 0 #FFFFFF;
+    }
+    .cta-white:hover {
+      background: #FFFFFF !important;
+      box-shadow: 0 0 24px rgba(255,255,255,0.18), inset 0 1px 0 #FFFFFF;
+    }
+    .glass-btn {
+      background: rgba(22, 23, 27, 0.78) !important; border-color: var(--border-strong) !important; color: var(--text) !important;
+      backdrop-filter: blur(14px);
+      box-shadow: var(--specular);
+    }
+    .glass-btn:hover { background: var(--surface-3) !important; border-color: rgba(255,255,255,0.24) !important; }
+    .ghost { background: transparent !important; border-color: transparent !important; color: var(--muted) !important; }
+    .ghost:hover { background: rgba(255,255,255,0.06) !important; color: var(--text) !important; }
+    .icon-btn { width: 34px; height: 34px; padding: 0; border-radius: 9px; }
+    svg.ico { width: 14.5px; height: 14.5px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+
+    /* Full-Viewport Dot-Matrix Swimming Orca Background */
+    #bgOrcaCanvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      z-index: 0; display: block;
+    }
+    /* Subtle upper-left readability vignette so typography stays razor-sharp while lower/right ocean stays bright */
+    .ambient-vignette {
+      position: fixed; inset: 0; pointer-events: none; z-index: 1;
+      background:
+        radial-gradient(ellipse 64% 48% at 32% 28%, rgba(8, 8, 10, 0.62) 0%, rgba(8, 8, 10, 0.16) 62%, rgba(8, 8, 10, 0.0) 100%),
+        linear-gradient(180deg, rgba(8, 8, 10, 0.35) 0%, rgba(8, 8, 10, 0.0) 35%, rgba(8, 8, 10, 0.0) 78%, rgba(8, 8, 10, 0.58) 100%);
+    }
+
+    /* Far-Left Architectural Telemetry Spine */
+    .left-spine {
+      position: fixed; left: 16px; top: 82px; bottom: 26px; z-index: 20;
+      display: flex; gap: 10px; align-items: flex-end; pointer-events: none;
+      user-select: none;
+    }
+    .spine-line {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      font-size: 10px;
+      letter-spacing: 0.22em;
+      color: rgba(161, 161, 170, 0.42);
+      white-space: nowrap;
+    }
+    @media (max-width: 1180px) { .left-spine { display: none; } }
+
+    /* Single-Screen App Shell */
+    .shell {
+      position: relative; z-index: 10;
+      display: flex; flex-direction: column;
+      min-height: 100vh; height: 100%;
+      pointer-events: none;
+    }
+    .shell header, .shell footer, .shell button, .shell a, .shell .interactive {
+      pointer-events: auto;
+    }
+
+    /* 56px Translucent Obsidian Top Navigation (Unlimited-SVG Atelier DNA) */
+    .topnav {
+      height: 56px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 0 24px;
+      background: rgba(10, 10, 12, 0.66);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-left {
+      display: flex; align-items: center; gap: 10px;
+      text-decoration: none; color: inherit;
+    }
+    .brand-mark {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: #121215; border: 1px solid var(--border-strong);
+      box-shadow: var(--specular);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .brand-name { font-size: 14.5px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
+    .brand-tag {
+      font-size: 10px; font-weight: 500; letter-spacing: 0.12em; color: var(--dim);
+      padding: 2px 6px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface-1);
+    }
+
+    .nav-right { display: flex; align-items: center; gap: 8px; }
+    .engine-pill {
+      height: 34px; padding: 0 12px 0 9px; border-radius: 999px;
+      background: rgba(15, 16, 18, 0.84); border: 1px solid var(--border-strong);
+      box-shadow: var(--specular); font-size: 11.5px; color: var(--muted); gap: 8px;
+    }
+    .engine-pill strong { color: var(--text); font-weight: 500; }
+
+    /* Center Hero Stage */
+    .hero-main {
+      flex: 1;
+      max-width: 1180px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 58px 36px 28px 68px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 24px;
+    }
+    @media (max-width: 1180px) { .hero-main { padding: 40px 24px 24px; } }
+
+    /* Monumental Scanline-Striped Display Typography (DEEPDIVE / SOFTWARE) */
+    .scanline-lockup {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+      user-select: none;
+    }
+    .scanline-word {
+      margin: 0;
+      font-family: "Arial Black", "Segoe UI Black", "Inter", system-ui, sans-serif;
+      font-weight: 900;
+      font-size: clamp(54px, 9.2vw, 130px);
+      line-height: 0.89;
+      letter-spacing: 0.045em;
+      text-transform: uppercase;
+      color: #F4F4F5;
+      -webkit-mask-image: repeating-linear-gradient(
+        180deg,
+        #000 0px,
+        #000 5.5px,
+        transparent 5.5px,
+        transparent 9.5px
+      );
+      mask-image: repeating-linear-gradient(
+        180deg,
+        #000 0px,
+        #000 5.5px,
+        transparent 5.5px,
+        transparent 9.5px
+      );
+      transform-origin: left center;
+      transform: scaleX(1.06);
+    }
+
+    /* Pure Chinese Manifesto Row + Right Telemetry Block */
+    .masthead-meta {
+      display: flex; align-items: flex-end; justify-content: space-between; gap: 28px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+    }
+    .manifesto-zh {
+      margin: 0;
+      max-width: 620px;
+      font-size: 14.5px;
+      line-height: 1.85;
+      letter-spacing: 0.03em;
+      color: #D4D4D8;
+      font-weight: 400;
+    }
+    .manifesto-zh strong {
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+    .telemetry-right {
+      text-align: right;
+      font-size: 11px;
+      line-height: 1.85;
+      letter-spacing: 0.08em;
+      color: var(--dim);
+    }
+    .telemetry-right span { color: var(--muted); }
+    .telemetry-right .ok { color: var(--emerald); font-weight: 600; }
+
+    /* Action Row */
+    .hero-actions {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      flex-wrap: wrap;
+    }
+    .cta-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .cta-group .cta-white, .cta-group .glass-btn {
+      height: 44px; padding: 0 24px; border-radius: 999px; font-size: 13.5px;
+    }
+    .release-micro {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 11.5px; color: var(--muted);
+    }
+    .kbd {
+      display: inline-block; padding: 2px 6px; border-radius: 5px;
+      background: rgba(22, 23, 27, 0.82); border: 1px solid var(--border-strong);
+      font-size: 10.5px; color: var(--text);
+    }
+
+    /* Minimal Bottom Contact & Orca Controls Bar */
+    .bottom-bar {
+      flex-shrink: 0;
+      max-width: 1180px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px 36px 24px 68px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 1180px) { .bottom-bar { padding: 14px 24px 20px; } }
+
+    .contact-pill {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 7px 14px; border-radius: 999px;
+      background: rgba(15, 16, 18, 0.78);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--specular);
+      font-size: 12.5px; color: var(--muted);
+    }
+    .contact-pill a {
+      color: var(--text); text-decoration: none; font-weight: 500;
+    }
+    .contact-pill a:hover { color: var(--signal); }
+
+    /* Slide-Over Download Verification Drawer (Unlimited-SVG Style) */
+    .drawer-backdrop {
+      position: fixed; inset: 0; z-index: 60;
+      background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px);
+      opacity: 0; pointer-events: none; transition: opacity .2s ease;
+    }
+    .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+    .drawer {
+      position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 94vw); z-index: 65;
+      background: var(--surface-1); border-left: 1px solid var(--border-strong); box-shadow: var(--shadow-float);
+      transform: translateX(100%); transition: transform .24s cubic-bezier(.22,1,.36,1);
+      display: flex; flex-direction: column;
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head {
+      padding: 16px 20px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .drawer-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .drawer-body {
+      flex: 1; overflow-y: auto; padding: 20px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .spec-item {
+      padding: 11px 13px; border-radius: 12px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .spec-item .k { font-size: 10.5px; color: var(--dim); letter-spacing: 0.06em; text-transform: uppercase; }
+    .spec-item .v { font-size: 13px; color: var(--text); font-weight: 600; }
+    .code-snippet {
+      margin: 0; padding: 12px 14px; border-radius: 11px;
+      background: #0A0A0D; border: 1px solid var(--border);
+      font-size: 11.5px; line-height: 1.65; color: #D4D4D8; overflow-x: auto;
+    }
+    .code-snippet .c { color: var(--dim); }
+
+    /* Toast */
+    .toast {
+      position: fixed; top: 68px; right: 24px; z-index: 80;
+      padding: 8px 14px; border-radius: 9px;
+      background: var(--cta-bg); color: var(--cta-text); font-size: 12.5px; font-weight: 600;
+      box-shadow: var(--shadow-float); opacity: 0; transform: translateY(-6px); pointer-events: none;
+      transition: opacity .2s ease, transform .2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <!-- Full-Viewport Dot-Matrix Swimming Orca Background -->
+  <canvas id="bgOrcaCanvas" aria-hidden="true"></canvas>
+  <div class="ambient-vignette" aria-hidden="true"></div>
+
+  <!-- Far-Left Architectural Telemetry Spine -->
+  <aside class="left-spine mono" aria-hidden="true">
+    <div class="spine-line">PROUDLY DISTRIBUTED BY DEEPDIVE CO. // SYS_REL_2026</div>
+    <div class="spine-line">STABLE_BUILD_V0.2.0 // ARCH_WIN64_SUPPORTED</div>
+  </aside>
+
+  <div class="shell">
+    <!-- 56px Translucent Obsidian Top Navigation -->
+    <header class="topnav">
+      <a class="nav-left" href="#top">
+        <div class="brand-mark" style="overflow:hidden;padding:0;border:none;background:transparent;">
+          <img src="/assets/deepdive-icon.png" alt="DeepDive Orca Logo" width="34" height="34" style="display:block;border-radius:9px;" />
+        </div>
+        <span class="brand-name">DeepDive</span>
+        <span class="brand-tag mono">WIN64</span>
+      </a>
+
+      <div class="nav-right">
+        <a class="btn glass-btn" href="https://github.com/Ray-zuo/DeepDive" target="_blank" rel="noopener">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+          <span>GitHub 开源</span>
+        </a>
+        <button class="engine-pill" onclick="openDownloadDrawer()">
+          <canvas id="navStatusMatrix" width="30" height="16" aria-hidden="true"></canvas>
+          <span class="tabular"><strong id="navVer">v0.2.0</strong> · <span id="navSize">143 MB</span></span>
+        </button>
+        <button class="cta-white" onclick="triggerDirectDownload()">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>下载 Windows 版</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Single-Screen Hero Stage -->
+    <main id="top" class="hero-main">
+      <div class="scanline-lockup" aria-label="DEEPDIVE SOFTWARE">
+        <h1 class="scanline-word">DEEPDIVE</h1>
+        <div class="scanline-word">SOFTWARE</div>
+      </div>
+
+      <div class="masthead-meta">
+        <p class="manifesto-zh">
+          专为 Windows 打造的<strong>原生 AI 桌面接管引擎</strong>，面向追求极致效率的开发者、设计师与极客。融合 UIA 原生树解析与视觉混合感知，支持<strong>实时持续语音条</strong>、<strong>1 分钱高速通关 2048</strong> 以及 <strong>MCP Agent 一句话调用</strong>，自由接入 DeepSeek、OpenAI、Anthropic 与 Gemini 多厂商模型。每一个安装包均经完整校验，每一次屏幕接管皆精准直达。
+        </p>
+
+        <div class="telemetry-right mono tabular">
+          <div>文件大小：<span id="statSize">143.0 MB</span></div>
+          <div>支持系统：<span>WIN10 / WIN11 X64</span></div>
+          <div>累计下载：<span class="ok" id="statDownloads">--</span></div>
+        </div>
+      </div>
+
+      <div class="hero-actions">
+        <div class="cta-group">
+          <button class="cta-white" onclick="triggerDirectDownload()">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>立即下载 DeepDive.exe</span>
+            <span class="mono" style="opacity:.62;font-size:11px;">x64</span>
+          </button>
+          <button class="glass-btn" onclick="copyMcpConfig()">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>复制 MCP 配置</span>
+          </button>
+        </div>
+
+        <div class="release-micro">
+          <span>免安装单文件</span>
+          <span class="kbd mono">Ctrl</span>+<span class="kbd mono">Shift</span>+<span class="kbd mono">Space</span>
+          <span>语音唤醒</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- Clean Bottom Bar: Contact Author -->
+    <footer class="bottom-bar">
+      <div class="contact-pill">
+        <svg class="ico" style="color:var(--signal);" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+        <span>联系作者：</span>
+        <a href="mailto:ray.zuorg@qq.com" class="mono">ray.zuorg@qq.com</a>
+        <button class="ghost" style="padding:2px 7px;font-size:11px;" onclick="copyText('ray.zuorg@qq.com', '已复制作者邮箱：ray.zuorg@qq.com')">复制</button>
+      </div>
+      <div class="contact-pill" style="font-size:11.5px;">
+        <span>基于</span>
+        <a href="https://github.com/walidboulanouar/freefall" target="_blank" rel="noopener" class="mono">Freefall (MIT)</a>
+        <span>二次开发 ·</span>
+        <a href="https://github.com/Ray-zuo/DeepDive" target="_blank" rel="noopener" class="mono">Ray-zuo/DeepDive</a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Slide-Over Download Verification Drawer -->
+  <div id="drawerBackdrop" class="drawer-backdrop" onclick="closeDownloadDrawer()"></div>
+  <aside id="downloadDrawer" class="drawer" aria-label="下载与校验详情">
+    <div class="drawer-head">
+      <h2 id="drawerTitle">下载 DeepDive v0.2.0 (Win64)</h2>
+      <button class="icon-btn ghost" onclick="closeDownloadDrawer()" aria-label="关闭">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <div class="spec-item">
+        <span class="k mono">安装包</span>
+        <span class="v mono">DeepDive.exe (143.0 MB)</span>
+      </div>
+      <p style="margin:0;color:var(--muted);line-height:1.7;">
+        1. 下载后直接双击运行 <code>DeepDive.exe</code>，首次启动可在设置面板填入 DeepSeek / OpenAI / Anthropic / Gemini API Key。<br/>
+        2. 勾选「实时语音模式」可获得毫秒级边说边执行体验；低配电脑可切换「轻量模式」。<br/>
+        3. 若 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可。
+      </p>
+      <button class="cta-white" style="height:42px;border-radius:10px;" onclick="triggerDirectDownload()">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>开始下载 DeepDive.exe</span>
+      </button>
+    </div>
+  </aside>
+
+  <div id="toast" class="toast"></div>
+
+<script>
+  // =========================================================================
+  // 1. FULL-VIEWPORT DOT-MATRIX SWIMMING ORCA BACKGROUND (背景游动的点阵虎鲸)
+  //    Swims gracefully across the entire dark ocean viewport behind the UI,
+  //    with real cetacean spine propulsion, white eye patch, tall falcate
+  //    dorsal fin, broad paddle flipper, crescent tail fluke, coral wake,
+  //    and interactive mouse/click sonar ripples.
+  // =========================================================================
+  const orcaTheme = "orca";
+  const orcaSpeed = 1.0;
+
+  (function initFullViewportOrca() {
+    const canvas = document.getElementById("bgOrcaCanvas");
+    const ctx = canvas.getContext("2d");
+
+    let W = 1440, H = 900, dpr = 1;
+    const pitch = 12; // Crisp architectural LED dot pitch across full 100vw x 100vh
+    let cols = 0, rows = 0;
+
+    const ripples = [];
+    const pointer = { x: -999, y: -999, active: false };
+    window.addEventListener("mousemove", (e) => {
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+      pointer.active = true;
+    });
+    window.addEventListener("mouseleave", () => { pointer.active = false; });
+    window.addEventListener("click", (e) => {
+      if (e.target.closest("button, a, aside")) return;
+      ripples.push({ x: e.clientX, y: e.clientY, t0: performance.now() });
+      if (ripples.length > 5) ripples.shift();
+    });
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cols = Math.ceil(W / pitch) + 1;
+      rows = Math.ceil(H / pitch) + 1;
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    const smoothstep = (e0, e1, x) => {
+      const t = clamp01((x - e0) / (e1 - e0));
+      return t * t * (3 - 2 * t);
+    };
+
+    function torsoBounds(u) {
+      if (u < 0 || u > 0.94) return null;
+      const front = Math.pow(clamp01(u / 0.16), 0.56);
+      const backTop = Math.pow(clamp01(1 - Math.max(0, u - 0.30) / 0.66), 1.25);
+      const backBot = Math.pow(clamp01(1 - Math.max(0, u - 0.28) / 0.68), 1.32);
+      const melon = 0.018 * Math.exp(-Math.pow((u - 0.095) / 0.065, 2));
+      const vTop = (0.112 * front * backTop) + melon + 0.015 * Math.exp(-Math.pow((u - 0.88) / 0.12, 2));
+      const vBot = -(0.102 * Math.pow(clamp01(u / 0.14), 0.62) * backBot + 0.013 * Math.exp(-Math.pow((u - 0.88) / 0.12, 2)));
+      return [vBot, vTop];
+    }
+
+    function inDorsalFin(u, v) {
+      if (v < 0.065 || v > 0.295 || u < 0.34 || u > 0.58) return 0;
+      const h = clamp01((v - 0.085) / (0.290 - 0.085));
+      const uLead = 0.365 + 0.125 * Math.pow(h, 1.32);
+      const uTrail = 0.525 - 0.015 * Math.sin(h * Math.PI) + 0.008 * h;
+      const tipTaper = 1 - Math.pow(h, 2.2) * 0.82;
+      const uRight = uLead + (uTrail - uLead) * tipTaper;
+      if (u >= uLead && u <= uRight) {
+        return clamp01(Math.min(u - uLead, uRight - u, 0.295 - v) * 28);
+      }
+      return 0;
+    }
+
+    function inPectoralFlipper(u, v, phase) {
+      const swing = Math.sin(phase - 0.6) * 0.012;
+      const cx = 0.315 + swing * 0.6;
+      const cy = -0.148 + swing * 0.4;
+      const ang = 0.52;
+      const du = u - cx, dv = v - cy;
+      const rx = du * Math.cos(ang) + dv * Math.sin(ang);
+      const ry = -du * Math.sin(ang) + dv * Math.cos(ang);
+      const d = Math.hypot(rx / 0.062, ry / 0.098);
+      if (d <= 1.0 && v < -0.055) return clamp01((1.0 - d) * 4.5);
+      return 0;
+    }
+
+    function inTailFluke(u, v, flukeTilt) {
+      if (u < 0.85 || u > 1.08) return 0;
+      const upperC = 0.118 * (1 + 0.16 * flukeTilt);
+      const lowerC = -0.124 * (1 - 0.14 * flukeTilt);
+      let hit = 0;
+      if (v >= -0.012 && v <= upperC + 0.03) {
+        const t = clamp01(v / upperC);
+        const lead = 0.862 + 0.135 * Math.pow(t, 1.32);
+        const chord = 0.095 * (1 - 0.62 * Math.pow(t, 1.45)) + 0.018 * Math.sin(t * Math.PI);
+        const trail = lead + chord;
+        if (u >= lead && u <= trail) {
+          hit = Math.max(hit, clamp01(Math.min(u - lead, trail - u, upperC + 0.015 - v) * 32));
+        }
+      }
+      if (v <= 0.012 && v >= lowerC - 0.03) {
+        const t = clamp01(-v / (-lowerC));
+        const lead = 0.866 + 0.128 * Math.pow(t, 1.28);
+        const chord = 0.095 * (1 - 0.62 * Math.pow(t, 1.45)) + 0.018 * Math.sin(t * Math.PI);
+        const trail = lead + chord;
+        if (u >= lead && u <= trail) {
+          hit = Math.max(hit, clamp01(Math.min(u - lead, trail - u, v - (lowerC - 0.015)) * 32));
+        }
+      }
+      return hit;
+    }
+
+    function classifyOrcaMarking(u, v) {
+      // Pure-white tilted oval eye patch
+      const eu = (u - 0.165), ev = (v - 0.034), ea = -0.22;
+      if (Math.hypot((eu * Math.cos(ea) + ev * Math.sin(ea)) / 0.044, (-eu * Math.sin(ea) + ev * Math.cos(ea)) / 0.018) <= 1.0) return "eye";
+
+      // White chin + ventral belly
+      if ((u >= 0.025 && u <= 0.24 && v <= -0.026 + 0.015 * Math.sin(u * 12)) ||
+          (u > 0.24 && u <= 0.62 && v <= -0.046 + 0.012 * Math.sin((u - 0.24) * 8))) return "belly";
+
+      // Upswept rear flank white tongue
+      const fu = (u - 0.665), fv = (v + 0.018), fa = -0.46;
+      if (Math.hypot((fu * Math.cos(fa) + fv * Math.sin(fa)) / 0.088, (-fu * Math.sin(fa) + fv * Math.cos(fa)) / 0.032) <= 1.0) return "belly";
+
+      // Silver-grey saddle patch behind dorsal fin
+      const su = (u - 0.565), sv = (v - 0.042), sa = 0.36;
+      if (Math.hypot((su * Math.cos(sa) + sv * Math.sin(sa)) / 0.056, (-su * Math.sin(sa) + sv * Math.cos(sa)) / 0.024) <= 1.0 && v > 0.01) return "saddle";
+
+      return "coat";
+    }
+
+    const THEMES = {
+      orca: {
+        white: [250, 250, 252],
+        saddle: [168, 174, 188],
+        coatHi: [88, 98, 118],
+        coatLo: [42, 48, 62],
+        rim: [176, 188, 210],
+        wake: [255, 92, 40],
+        ocean: [138, 148, 172],
+      },
+      coral: {
+        white: [255, 245, 240],
+        saddle: [255, 148, 108],
+        coatHi: [130, 62, 46],
+        coatLo: [58, 30, 26],
+        rim: [255, 108, 62],
+        wake: [255, 92, 40],
+        ocean: [224, 138, 48],
+      },
+      gold: {
+        white: [255, 250, 238],
+        saddle: [232, 174, 96],
+        coatHi: [122, 92, 54],
+        coatLo: [54, 42, 28],
+        rim: [224, 156, 72],
+        wake: [224, 138, 48],
+        ocean: [212, 180, 130],
+      },
+    };
+
+    // Start at t=0 with the orca already swimming gracefully right in the lower-right open ocean!
+    let simTime = 0;
+    let lastNow = performance.now();
+
+    function render(now) {
+      requestAnimationFrame(render);
+      if (document.hidden) { lastNow = now; return; }
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+      simTime += dt * orcaSpeed;
+
+      ctx.clearRect(0, 0, W, H);
+      const pal = THEMES[orcaTheme] || THEMES.orca;
+
+      const L = Math.max(460, Math.min(W * 0.58, H * 0.96));
+      const phase = simTime * 2.85;
+
+      // Continuous graceful full-viewport glide from left -> right with seamless ocean loop!
+      // Starts centered-right (snoutX ~ 0.78*W) at simTime=0 so it's immediately iconic on load.
+      const span = W + L * 1.45;
+      const startOffset = W * 0.78 + L * 0.12;
+      const snoutX = ((startOffset + simTime * 62) % span) - L * 0.12;
+      const swimProgress = snoutX / W;
+      const baseY = H * 0.72 + Math.sin(swimProgress * Math.PI * 1.4 + 0.5) * (H * 0.075) + Math.sin(phase - 1.0) * 6;
+      // Subtle banking pitch aligned to the curved swimming trajectory
+      const pitchAng = Math.cos(swimProgress * Math.PI * 1.4 + 0.5) * 0.085;
+      const cosP = Math.cos(pitchAng), sinP = Math.sin(pitchAng);
+
+      const spineY = (u) => {
+        const env = Math.pow(clamp01((u - 0.14) / 0.86), 1.65);
+        return Math.sin(u * 4.2 - phase) * (L * 0.080) * env;
+      };
+      const flukeTilt = Math.cos(4.2 - phase);
+
+      while (ripples.length && now - ripples[0].t0 > 2400) ripples.shift();
+
+      for (let r = 0; r < rows; r++) {
+        const y = r * pitch;
+        const ny = y / H;
+        for (let c = 0; c < cols; c++) {
+          const x = c * pitch;
+          const nx = x / W;
+
+          // Transform into pitched local orca space
+          const dx = snoutX - x;
+          const dy = baseY - y;
+          const lx = dx * cosP + dy * sinP;
+          const ly = -dx * sinP + dy * cosP;
+
+          const u = lx / L;
+          const sy = spineY(clamp01(u));
+          const v = (ly + sy) / L;
+
+          let insideMask = 0, part = "none", edgeFactor = 0;
+          if (u >= -0.02 && u <= 1.09 && Math.abs(v) <= 0.34) {
+            const tb = torsoBounds(u);
+            if (tb && v >= tb[0] && v <= tb[1]) {
+              const dEdge = Math.min(v - tb[0], tb[1] - v, u, 0.94 - u);
+              insideMask = clamp01(dEdge * 42);
+              edgeFactor = 1 - clamp01(dEdge * 30);
+              part = "torso";
+            }
+            const df = inDorsalFin(u, v);
+            if (df > insideMask) { insideMask = df; part = "dorsal"; edgeFactor = 1 - clamp01(df * 0.85); }
+            const pf = inPectoralFlipper(u, v, phase);
+            if (pf > insideMask) { insideMask = pf; part = "flipper"; edgeFactor = 1 - clamp01(pf * 0.80); }
+            const tf = inTailFluke(u, v, flukeTilt);
+            if (tf > insideMask) { insideMask = tf; part = "fluke"; edgeFactor = 1 - clamp01(tf * 0.80); }
+          }
+
+          if (insideMask > 0.08) {
+            let rgb = pal.coatLo, rad = 2.8, alpha = 0.86;
+            if (part === "torso") {
+              const mark = classifyOrcaMarking(u, v);
+              if (mark === "eye" || mark === "belly") {
+                rgb = pal.white; rad = 3.85; alpha = 0.96;
+              } else if (mark === "saddle") {
+                rgb = pal.saddle; rad = 3.2; alpha = 0.80;
+              } else {
+                const dorsalLight = smoothstep(-0.04, 0.11, v);
+                const shimmer = 0.5 + 0.5 * Math.sin(u * 14 - simTime * 2.3);
+                const k = clamp01(dorsalLight * 0.72 + shimmer * 0.14);
+                rgb = [
+                  pal.coatLo[0] + (pal.coatHi[0] - pal.coatLo[0]) * k,
+                  pal.coatLo[1] + (pal.coatHi[1] - pal.coatLo[1]) * k,
+                  pal.coatLo[2] + (pal.coatHi[2] - pal.coatLo[2]) * k,
+                ];
+                if (edgeFactor > 0.35) {
+                  const ek = (edgeFactor - 0.35) / 0.65;
+                  rgb = [
+                    rgb[0] + (pal.rim[0] - rgb[0]) * ek * 0.80,
+                    rgb[1] + (pal.rim[1] - rgb[1]) * ek * 0.80,
+                    rgb[2] + (pal.rim[2] - rgb[2]) * ek * 0.80,
+                  ];
+                  rad = 3.35; alpha = 0.90;
+                } else {
+                  rad = 2.75 + dorsalLight * 0.50; alpha = 0.82;
+                }
+              }
+            } else {
+              const ek = clamp01(edgeFactor * 1.1);
+              rgb = [
+                pal.coatHi[0] + (pal.rim[0] - pal.coatHi[0]) * ek * 0.86,
+                pal.coatHi[1] + (pal.rim[1] - pal.coatHi[1]) * ek * 0.86,
+                pal.coatHi[2] + (pal.rim[2] - pal.coatHi[2]) * ek * 0.86,
+              ];
+              rad = 2.85 + ek * 0.65; alpha = 0.84 + ek * 0.12;
+            }
+            ctx.fillStyle = `rgba(${rgb[0]|0}, ${rgb[1]|0}, ${rgb[2]|0}, ${(alpha * Math.min(1, insideMask * 1.5)).toFixed(3)})`;
+            ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+            continue;
+          }
+
+          // Trailing hydrodynamic wake + drifting deep-sea current waves + interactive sonar
+          let wakeIntensity = 0;
+          if (u > 0.94 && u < 2.15) {
+            const wu = u - 0.94;
+            const wWave = Math.sin(wu * 7.2 - phase * 1.15) * (0.045 + wu * 0.055);
+            const spread = 0.055 + wu * 0.14;
+            const dW = Math.abs(v - wWave) / spread;
+            const bubble = 0.45 + 0.55 * Math.sin(x * 0.07 + simTime * 6.0 + y * 0.05);
+            wakeIntensity = Math.exp(-dW * dW * 1.8) * Math.exp(-wu * 1.75) * bubble;
+          }
+
+          const driftX = x + simTime * 54;
+          const current = Math.max(0, (Math.sin(driftX * 0.010 + ny * 3.6) * 0.55 + Math.cos(driftX * 0.018 - ny * 4.8 + simTime * 0.7) * 0.45) - 0.24);
+          const oceanIntensity = current * 0.22;
+
+          let sonar = 0;
+          if (pointer.active) {
+            const dp = Math.hypot(x - pointer.x, y - pointer.y);
+            if (dp < 120) sonar = Math.max(sonar, (1 - dp / 120) * 0.48);
+          }
+          for (const rp of ripples) {
+            const age = (now - rp.t0) / 1000;
+            const dRing = Math.abs(Math.hypot(x - rp.x, y - rp.y) - age * 280);
+            if (dRing < 26) sonar = Math.max(sonar, (1 - dRing / 26) * Math.max(0, 1 - age / 2.4) * 0.92);
+          }
+
+          const total = Math.max(oceanIntensity, wakeIntensity, sonar);
+          if (total < 0.04) {
+            ctx.fillStyle = "rgba(255, 255, 255, 0.026)";
+            ctx.beginPath(); ctx.arc(x, y, 1.05, 0, Math.PI * 2); ctx.fill();
+            continue;
+          }
+
+          const useAccent = (wakeIntensity > oceanIntensity * 1.15) || sonar > 0.24;
+          const rgb = useAccent ? pal.wake : pal.ocean;
+          const rad = 1.2 + Math.min(1, total) * (useAccent ? 2.4 : 1.35);
+          const alpha = Math.min(0.84, total * (useAccent ? 0.88 : 0.58));
+          ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+    requestAnimationFrame(render);
+  })();
+
+  // =========================================================================
+  // 2. Nav Live Dot-Matrix Status Indicator (Unlimited-SVG signature)
+  // =========================================================================
+  (function initNavMatrix() {
+    const c = document.getElementById("navStatusMatrix");
+    const ctx = c.getContext("2d");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    c.style.width = "30px"; c.style.height = "16px";
+    c.width = 30 * dpr; c.height = 16 * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cols = 6, rows = 3;
+    function tick(now) {
+      requestAnimationFrame(tick);
+      if (document.hidden) return;
+      ctx.clearRect(0, 0, 30, 16);
+      const t = now * 0.005;
+      for (let col = 0; col < cols; col++) {
+        const h = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t + col * 1.15));
+        for (let row = 0; row < rows; row++) {
+          const rfb = 1 - row / (rows - 1);
+          const on = rfb <= h;
+          ctx.fillStyle = on ? "rgba(16, 185, 129, 0.92)" : "rgba(255, 255, 255, 0.10)";
+          ctx.beginPath();
+          ctx.arc(3 + col * 4.8, 3 + row * 5, on ? 1.65 : 1.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    requestAnimationFrame(tick);
+  })();
+
+  // =========================================================================
+  // 3. Download Drawer, Clipboard & Toast UX
+  // =========================================================================
+  let toastTimer = 0;
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+  }
+  window.copyText = function(text, msg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast(msg)).catch(() => showToast(msg));
+    } else {
+      showToast(msg);
+    }
+  };
+  function trackEvent(kind, detail) {
+    try {
+      fetch("/api/event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, detail: detail || "" }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch (_) {}
+  }
+  window.copyMcpConfig = function() {
+    const cfg = JSON.stringify({ mcpServers: { deepdive: { command: "freefall-fast-mcp" } } }, null, 2);
+    window.copyText(cfg, "已复制 DeepDive MCP JSON 配置");
+    trackEvent("copy_mcp");
+  };
+  window.openDownloadDrawer = function() {
+    document.getElementById("drawerBackdrop").classList.add("open");
+    document.getElementById("downloadDrawer").classList.add("open");
+    trackEvent("open_drawer");
+  };
+  window.closeDownloadDrawer = function() {
+    document.getElementById("drawerBackdrop").classList.remove("open");
+    document.getElementById("downloadDrawer").classList.remove("open");
+  };
+  window.triggerDirectDownload = function() {
+    const a = document.createElement("a");
+    a.href = "/download/DeepDive.exe";
+    a.download = "DeepDive.exe";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast("正在开始下载 DeepDive.exe ...");
+    setTimeout(refreshPublicStats, 1800);
+  };
+  async function refreshPublicStats() {
+    try {
+      const r = await fetch("/api/stats/public");
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d.version) {
+        const nv = document.getElementById("navVer"); if (nv) nv.textContent = d.version;
+        const dt = document.getElementById("drawerTitle"); if (dt) dt.textContent = `下载 DeepDive ${d.version} (Win64)`;
+      }
+      if (d.size_mb) {
+        const ns = document.getElementById("navSize"); if (ns) ns.textContent = `${d.size_mb} MB`;
+        const ss = document.getElementById("statSize"); if (ss) ss.textContent = `${d.size_mb} MB`;
+      }
+      const sd = document.getElementById("statDownloads");
+      if (sd && typeof d.total_downloads === "number") sd.textContent = `${d.total_downloads} 次`;
+    } catch (_) {}
+  }
+  refreshPublicStats();
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeDownloadDrawer();
+  });
+</script>
+</body>
+</html>

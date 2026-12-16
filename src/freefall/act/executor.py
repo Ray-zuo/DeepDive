@@ -6,7 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from ..clock import SessionClock
-from ..commands import ELEMENT_VERBS, Command
+from ..commands import ELEMENT_VERBS, INK_VERBS, OVERLAY_VERBS, Command
 from ..safety.killswitch import KillSwitch
 from ..types import Frame
 from .events import HeldState, OSEvent, plan_events, release_all
@@ -35,13 +35,46 @@ class Executor:
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
         if cmd.verb in ELEMENT_VERBS:
-            # Only a client that sent the element table can act on its ids.
-            res.error = "element commands need a client with an element table"
+            el_exec = getattr(self.backend, "execute_element", None)
+            if el_exec is None:
+                # Only a client (or Windows UIA backend) with element execution can act on ids.
+                res.error = "element commands need a client with an element table"
+                return res
+            if self.live:
+                try:
+                    el_exec(cmd, frame)
+                except Exception as exc:
+                    res.error = str(exc)
+                    return res
+            res.posted_t = self.clock.now()
+            res.injected = self.live
             return res
         if cmd.verb == "open" and self.live:
-            # Opening apps and folders is done by the Freefall app client.
-            res.error = "open needs the Freefall app client"
+            opener = getattr(self.backend, "open_target", None)
+            if opener is None:
+                # Opening apps and folders is done by the Freefall app client on macOS.
+                res.error = "open needs the Freefall app client"
+                return res
+            try:
+                opener(cmd.args["text"])
+            except Exception as exc:
+                res.error = str(exc)
+                return res
+            res.posted_t = self.clock.now()
+            res.injected = True
             return res
+        if cmd.verb in (OVERLAY_VERBS | INK_VERBS):
+            ov_exec = getattr(self.backend, "execute_overlay", None)
+            if ov_exec is not None:
+                if self.live:
+                    try:
+                        ov_exec(cmd, frame)
+                    except Exception as exc:
+                        res.error = str(exc)
+                        return res
+                res.posted_t = self.clock.now()
+                res.injected = self.live
+                return res
         if cmd.verb not in INPUT_VERBS:
             res.posted_t = self.clock.now()
             return res

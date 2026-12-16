@@ -34,15 +34,16 @@ from typing import Any, Union
 from .act.keys import MODIFIERS, normalize_key, parse_combo
 
 INK_VERBS = {"circle", "arrow", "highlight", "clear"}
+OVERLAY_VERBS = {"textbox", "draw"}
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
     "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink",
-} | INK_VERBS
+} | INK_VERBS | OVERLAY_VERBS
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
     "rightclick": "click", "right_click": "click", "mouse_move": "move", "hover": "move",
     "key": "press", "hotkey": "press", "keypress": "press", "sleep": "wait",
-    "finish": "done", "write": "type",
+    "finish": "done", "write": "type", "doodle": "draw", "sticky": "textbox",
 }
 # Commands that change the outside world (used by safety and timing).
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
@@ -52,7 +53,7 @@ MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open"
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Guide mode shows, it never acts: `point X Y` (point_at), `point #N`
 # (el_point) and ink only draw on the client's overlay.
-SHOW_VERBS = {"point_at", "el_point"} | INK_VERBS
+SHOW_VERBS = {"point_at", "el_point"} | INK_VERBS | OVERLAY_VERBS
 # Element-id lines the client resolves in its table (acting or not).
 ELEMENT_REF_VERBS = ELEMENT_VERBS | {"el_point"}
 # Lines with screenshot coordinates (grid conversion, stale checks).
@@ -272,8 +273,57 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
     return Command(kind, args, line, index, source=raw if raw != line else None)
 
 
+_KV_TOKEN_RE = re.compile(r'([A-Za-z_]+)=("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[^\s]+)')
+
+
+def _parse_kv_tail(text: str) -> dict[str, str] | None:
+    """Parse zero or more `key=value` or `key="quoted value"` options. None if invalid leftover tokens."""
+    s = text.strip()
+    if not s:
+        return {}
+    out: dict[str, str] = {}
+    pos = 0
+    while pos < len(s):
+        while pos < len(s) and s[pos].isspace():
+            pos += 1
+        if pos >= len(s):
+            break
+        m = _KV_TOKEN_RE.match(s, pos)
+        if not m:
+            return None
+        k = m.group(1).lower()
+        v = m.group(2)
+        if len(v) >= 2 and v[0] in "\"'" and v[-1] == v[0]:
+            v = _unquote(v)
+        out[k] = v
+        pos = m.end()
+    return out
+
+
+def _opt_int(kv: dict[str, str], *keys: str) -> int | None:
+    for k in keys:
+        if k in kv:
+            val = kv[k].strip()
+            if val.endswith("px"):
+                val = val[:-2].strip()
+            if re.fullmatch(_NUM, val):
+                return round(float(val))
+            raise ValueError(f"{k} must be a number")
+    return None
+
+
+def _opt_float(kv: dict[str, str], *keys: str) -> float | None:
+    for k in keys:
+        if k in kv:
+            val = kv[k].strip()
+            if re.fullmatch(_NUM, val):
+                return float(val)
+            raise ValueError(f"{k} must be a number")
+    return None
+
+
 def _ink_line(verb: str, verb_word: str, rest: str, raw: str, index: int, in_bounds) -> Parsed | None:
-    """`circle X Y R`, `arrow X1 Y1 X2 Y2`, `highlight X Y W H`, `clear`.
+    """`circle X Y R [color=C width=W label="..."]`, `arrow X1 Y1 X2 Y2 [...]`, `highlight X Y W H [...]`, `clear`.
     A line that does not start with a number ("Circle the total") is prose."""
 
     def bad(reason: str) -> Rejected:
@@ -281,31 +331,237 @@ def _ink_line(verb: str, verb_word: str, rest: str, raw: str, index: int, in_bou
 
     if verb == "clear":
         return Command("clear", {}, raw, index) if not rest else None
-    tokens = [t for t in re.split(r"[\s,]+", rest) if t]
-    if not tokens or not re.match(_NUM, tokens[0]):
-        return None
     n = {"circle": 3, "arrow": 4, "highlight": 4}[verb]
-    v = _nums(tokens, n)
-    if v is None or len(tokens) != n:
+    num_pat = re.compile(rf"^\s*({_NUM})(?:[\s,]+({_NUM})){{{n - 1}}}(.*)$", re.S)
+    if not rest or not re.match(_NUM, rest):
+        return None
+    # Extract leading n numeric tokens cleanly, then parse any optional key=value tail.
+    parts = re.split(r"[\s,]+", rest, maxsplit=n)
+    v = _nums(parts[:n], n)
+    if v is None:
         return bad({"circle": "circle needs X Y R", "arrow": "arrow needs X1 Y1 X2 Y2",
                     "highlight": "highlight needs X Y W H"}[verb])
+    tail = parts[n] if len(parts) > n else ""
+    kv = _parse_kv_tail(tail)
+    if kv is None:
+        return bad({"circle": "circle needs X Y R [color=C width=W]", "arrow": "arrow needs X1 Y1 X2 Y2 [color=C width=W]",
+                    "highlight": "highlight needs X Y W H [color=C width=W]"}[verb])
+    extra: dict[str, Any] = {}
+    if "color" in kv:
+        extra["color"] = kv["color"]
+    if "width" in kv or "w" in kv:
+        try:
+            extra["stroke_width"] = _opt_int(kv, "width", "w")
+        except ValueError as exc:
+            return bad(str(exc))
+    if "label" in kv:
+        extra["label"] = kv["label"][:MAX_LABEL_CHARS]
+    if "ttl" in kv:
+        try:
+            extra["ttl_s"] = _opt_float(kv, "ttl")
+        except ValueError as exc:
+            return bad(str(exc))
+
     if verb == "circle":
         if not in_bounds(v[0], v[1]):
             return bad(f"circle centre {v[0]},{v[1]} outside screenshot")
         if v[2] <= 0:
             return bad("circle needs a positive R")
-        return Command("circle", {"x": v[0], "y": v[1], "r": v[2]}, raw, index)
+        return Command("circle", {"x": v[0], "y": v[1], "r": v[2], **extra}, raw, index)
     if verb == "arrow":
         if not (in_bounds(v[0], v[1]) and in_bounds(v[2], v[3])):
             return bad("arrow point outside screenshot")
         if (v[0], v[1]) == (v[2], v[3]):
             return bad("arrow needs two different points")
-        return Command("arrow", {"x1": v[0], "y1": v[1], "x2": v[2], "y2": v[3]}, raw, index)
+        return Command("arrow", {"x1": v[0], "y1": v[1], "x2": v[2], "y2": v[3], **extra}, raw, index)
     if not in_bounds(v[0], v[1]):
         return bad(f"highlight corner {v[0]},{v[1]} outside screenshot")
     if v[2] <= 0 or v[3] <= 0:
         return bad("highlight needs positive W H")
-    return Command("highlight", {"x": v[0], "y": v[1], "w": v[2], "h": v[3]}, raw, index)
+    return Command("highlight", {"x": v[0], "y": v[1], "w": v[2], "h": v[3], **extra}, raw, index)
+
+
+def _textbox_line(rest: str, raw: str, index: int) -> Parsed | None:
+    """Parse `textbox add|set|remove|clear ...`."""
+
+    def bad(reason: str) -> Rejected:
+        return Rejected(raw=raw, reason=reason, index=index)
+
+    m = re.match(r"([A-Za-z_]+)\b(.*)$", rest, re.S)
+    if not m:
+        return bad('textbox needs add, set, remove or clear')
+    sub = m.group(1).lower()
+    tail = m.group(2).strip()
+    if sub in ("close", "delete", "del"):
+        sub = "remove"
+    if sub == "update":
+        sub = "set"
+
+    if sub == "clear":
+        return Command("textbox", {"op": "clear"}, raw, index) if not tail else bad("textbox clear takes no arguments")
+
+    if sub == "remove":
+        if not tail:
+            return Command("textbox", {"op": "remove", "id": None}, raw, index)
+        id_str = tail.lstrip("#").strip()
+        if not id_str.isdigit():
+            return bad("textbox remove expects an optional numeric id")
+        return Command("textbox", {"op": "remove", "id": int(id_str)}, raw, index)
+
+    if sub not in ("add", "set"):
+        return bad(f"unknown textbox subcommand {sub!r}")
+
+    args: dict[str, Any] = {"op": sub}
+    if sub == "set":
+        idm = re.match(r"^#?(\d+)\b(.*)$", tail, re.S)
+        if idm:
+            args["id"] = int(idm.group(1))
+            tail = idm.group(2).strip()
+
+    # Allow leading quoted text for `textbox add "hello" ...` (and optionally `textbox set 1 "new text" ...`)
+    qm = re.match(r'^("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')(.*)$', tail, re.S)
+    if qm:
+        args["text"] = _unquote(qm.group(1))
+        tail = qm.group(2).strip()
+
+    kv = _parse_kv_tail(tail)
+    if kv is None:
+        return bad(f'invalid options in {raw!r}; use key=value pairs (e.g. color=blue pos=top-right size=lg)')
+    if "text" in kv and "text" not in args:
+        args["text"] = kv["text"]
+    if sub == "add" and not args.get("text"):
+        return bad('textbox add needs quoted text: textbox add "hello" [color=blue pos=top-right size=lg]')
+
+    try:
+        if (x := _opt_int(kv, "x")) is not None:
+            args["x"] = x
+        if (y := _opt_int(kv, "y")) is not None:
+            args["y"] = y
+        if (dx := _opt_int(kv, "dx")) is not None:
+            args["dx"] = dx
+        if (dy := _opt_int(kv, "dy")) is not None:
+            args["dy"] = dy
+        if (w := _opt_int(kv, "w", "width")) is not None:
+            args["width"] = w
+        if (h := _opt_int(kv, "h", "height")) is not None:
+            args["height"] = h
+        if (op_v := _opt_float(kv, "opacity")) is not None:
+            args["opacity"] = op_v
+        if (ttl := _opt_float(kv, "ttl", "ttl_s")) is not None:
+            args["ttl_s"] = ttl
+    except ValueError as exc:
+        return bad(str(exc))
+
+    if "pos" in kv or "position" in kv:
+        args["pos"] = kv.get("pos") or kv.get("position")
+    if "color" in kv:
+        args["color"] = kv["color"]
+    if "bg" in kv or "bg_color" in kv:
+        args["bg_color"] = kv.get("bg") or kv.get("bg_color")
+    if "font" in kv or "font_size" in kv or "size" in kv:
+        args["font_size"] = kv.get("font") or kv.get("font_size") or kv.get("size")
+    if "id" in kv and "id" not in args and kv["id"].lstrip("#").isdigit():
+        args["id"] = int(kv["id"].lstrip("#"))
+    return Command("textbox", args, raw, index)
+
+
+def _draw_line(rest: str, raw: str, index: int, in_bounds) -> Parsed | None:
+    """Parse `draw mode|circle|arrow|line|rect|highlight|path|undo|clear ...`."""
+
+    def bad(reason: str) -> Rejected:
+        return Rejected(raw=raw, reason=reason, index=index)
+
+    m = re.match(r"([A-Za-z_]+)\b(.*)$", rest, re.S)
+    if not m:
+        return bad("draw needs mode, circle, arrow, line, rect, highlight, path, undo or clear")
+    sub = m.group(1).lower()
+    tail = m.group(2).strip()
+
+    if sub == "clear":
+        return Command("draw", {"op": "draw_clear"}, raw, index)
+    if sub == "undo":
+        return Command("draw", {"op": "draw_undo"}, raw, index)
+    if sub == "mode":
+        parts = tail.split(None, 1)
+        enabled: bool | None = None
+        kv_tail = tail
+        if parts and parts[0].lower() in ("on", "off", "true", "false", "1", "0", "start", "stop"):
+            enabled = parts[0].lower() in ("on", "true", "1", "start")
+            kv_tail = parts[1] if len(parts) > 1 else ""
+        kv = _parse_kv_tail(kv_tail)
+        if kv is None:
+            return bad("draw mode expects on|off [color=C width=W]")
+        args: dict[str, Any] = {"op": "draw_mode", "enabled": enabled}
+        if "color" in kv:
+            args["color"] = kv["color"]
+        if "width" in kv or "w" in kv:
+            try:
+                args["stroke_width"] = _opt_int(kv, "width", "w")
+            except ValueError as exc:
+                return bad(str(exc))
+        return Command("draw", args, raw, index)
+
+    if sub in ("circle", "arrow", "highlight"):
+        res = _ink_line(sub, sub, tail, raw, index, in_bounds)
+        if res is None:
+            return bad(f"draw {sub} needs numeric coordinates")
+        return res
+
+    if sub in ("line", "rect"):
+        parts = re.split(r"[\s,]+", tail, maxsplit=4)
+        v = _nums(parts[:4], 4)
+        if v is None:
+            return bad(f"draw {sub} needs 4 numbers")
+        kv = _parse_kv_tail(parts[4] if len(parts) > 4 else "")
+        if kv is None:
+            return bad(f"invalid options in draw {sub}")
+        args = {"op": "draw_add", "kind": sub}
+        if sub == "line":
+            args.update({"x": v[0], "y": v[1], "x2": v[2], "y2": v[3]})
+        else:
+            if v[2] <= 0 or v[3] <= 0:
+                return bad("draw rect needs positive W H")
+            args.update({"x": v[0], "y": v[1], "w": v[2], "h": v[3]})
+        if "color" in kv:
+            args["color"] = kv["color"]
+        if "width" in kv or "w" in kv:
+            try:
+                args["stroke_width"] = _opt_int(kv, "width", "w")
+            except ValueError as exc:
+                return bad(str(exc))
+        if "label" in kv:
+            args["label"] = kv["label"][:MAX_LABEL_CHARS]
+        return Command("draw", args, raw, index)
+
+    if sub == "path":
+        pt_re = re.compile(rf"({_NUM}),({_NUM})")
+        tokens = tail.split()
+        pts: list[list[int]] = []
+        kv_tokens: list[str] = []
+        for tok in tokens:
+            pm = pt_re.fullmatch(tok)
+            if pm and not kv_tokens:
+                pts.append([round(float(pm.group(1))), round(float(pm.group(2)))])
+            else:
+                kv_tokens.append(tok)
+        if len(pts) < 2:
+            return bad("draw path needs at least two X,Y points (e.g. draw path 100,100 180,140 240,120 color=red)")
+        kv = _parse_kv_tail(" ".join(kv_tokens))
+        if kv is None:
+            return bad("invalid options in draw path")
+        args = {"op": "draw_add", "kind": "path", "points": pts}
+        if "color" in kv:
+            args["color"] = kv["color"]
+        if "width" in kv or "w" in kv:
+            try:
+                args["stroke_width"] = _opt_int(kv, "width", "w")
+            except ValueError as exc:
+                return bad(str(exc))
+        if "label" in kv:
+            args["label"] = kv["label"][:MAX_LABEL_CHARS]
+        return Command("draw", args, raw, index)
+
+    return bad(f"unknown draw subcommand {sub!r}")
 
 
 def parse_line(line: str, *, width: int | None = None, height: int | None = None, index: int = 0,
@@ -364,6 +620,12 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
 
     if verb in INK_VERBS:
         return _ink_line(verb, m.group(1), rest, raw, index, in_bounds)
+
+    if verb == "textbox":
+        return _textbox_line(rest, raw, index)
+
+    if verb == "draw":
+        return _draw_line(rest, raw, index, in_bounds)
 
     if verb in STRING_VERBS:
         quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]
@@ -574,6 +836,7 @@ class LineParser:
     count: int = 0
     in_fence: bool = False
     prose: list[str] = field(default_factory=list)
+    thoughts: list[str] = field(default_factory=list)
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
 
@@ -599,6 +862,14 @@ class LineParser:
 
     def _line(self, line: str) -> list[Parsed]:
         stripped = line.strip()
+        if not stripped:
+            return []
+        if stripped.startswith("#"):
+            # Lightweight 1-line `# think: ...` reasoning / comment lines: record and skip.
+            note = stripped.lstrip("#").strip()
+            if note:
+                self.thoughts.append(note[:240])
+            return []
         if stripped.startswith("```"):
             self.in_fence = not self.in_fence
             rest = stripped.lstrip("`").strip()
@@ -640,4 +911,9 @@ def coordinate_space(provider, override: str | None = None) -> str:
 
 def model_space(model: str) -> str:
     """Convention by model id, for adapters that serve many vendors' models."""
-    return NORM1000 if "gemini" in model.lower() else PIXELS
+    low = model.lower()
+    name = low.rsplit("/", 1)[-1]
+    # Qwen3-VL and DeepSeek Flash use normalized 0-1000 grids; Qwen2.5-VL uses pixels.
+    if re.match(r"qwen3-vl(?:$|[:-])", name) or name.startswith("deepseek-flash"):
+        return NORM1000
+    return NORM1000 if "gemini" in low else PIXELS
