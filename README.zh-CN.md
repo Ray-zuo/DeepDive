@@ -100,7 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_deepdive_exe.p
 ## 致谢 / Credits
 
 - Original Project: **[Freefall](https://github.com/walidboulanouar/freefall)** by **Walid Boulanouar** and Freefall contributors (MIT License).
-- DeepDive Windows Edition & Download Portal: **Ray** (`ray.zuorg@qq.com`).
+- DeepDive Windows Edition & Download Portal: **Ray** (`ray.zuorg@gmail.com`).
 
 ## License
 
